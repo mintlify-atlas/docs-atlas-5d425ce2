@@ -1,0 +1,192 @@
+---
+title: "Protected members"
+description: "Set up and verify protected virtual methods and properties using the Protected() API and ItExpr matchers."
+---
+
+C# protected members are not accessible from outside the class, so you cannot reference them in a lambda expression passed to `mock.Setup()`. Moq provides `mock.Protected()` to work around this by accepting member names as strings, and `ItExpr` as the argument-matcher companion to `It`.
+
+<Warning>
+Only `virtual` and `abstract` protected members can be mocked. Non-virtual protected methods cannot be intercepted by Moq's proxy.
+</Warning>
+
+## Why protected members need special handling
+
+Moq's normal setup API relies on C# expression trees:
+
+```csharp
+mock.Setup(x => x.PublicMethod()); // ✓ expression tree captures the member
+```
+
+Protected members are invisible outside the class, so the compiler rejects the lambda. The `Protected()` extension method opens a parallel API that identifies members by name instead:
+
+```csharp
+mock.Protected()
+    .Setup("ProtectedMethod");
+```
+
+## Setting up a void protected method
+
+```csharp
+var mock = new Mock<DocumentProcessor>();
+
+mock.Protected()
+    .Setup("ValidateDocument", ItExpr.IsAny<string>())
+    .Verifiable();
+
+mock.Object.Process("report.pdf");
+
+mock.Protected()
+    .Verify("ValidateDocument", Times.Once(), ItExpr.IsAny<string>());
+```
+
+## Setting up a value-returning protected method
+
+Use the generic overload `Setup<TResult>` to provide a return value:
+
+```csharp
+var mock = new Mock<ReportBuilder>();
+
+mock.Protected()
+    .Setup<string>("BuildHeader", ItExpr.IsAny<DateTime>())
+    .Returns("=== REPORT ===");
+
+var report = mock.Object.Generate(DateTime.Today);
+
+StringAssert.Contains("=== REPORT ===", report);
+```
+
+## Argument matchers with ItExpr
+
+Use `ItExpr` instead of `It` when matching arguments in protected setups. The two classes expose identical matchers, but `ItExpr` returns `Expression` objects that can be passed as `params object[]` to the string-based API.
+
+| `It` (public setups) | `ItExpr` (protected setups) |
+|---|---|
+| `It.IsAny<T>()` | `ItExpr.IsAny<T>()` |
+| `It.Is<T>(v => v == null)` | `ItExpr.IsNull<T>()` |
+| `It.Is<T>(predicate)` | `ItExpr.Is<T>(predicate)` |
+| `It.IsInRange<T>(from, to, kind)` | `ItExpr.IsInRange<T>(from, to, kind)` |
+| `It.IsRegex(pattern)` | `ItExpr.IsRegex(pattern)` |
+
+```csharp
+// Match any non-negative integer
+mock.Protected()
+    .Setup<bool>("HasCapacity", ItExpr.Is<int>(n => n >= 0))
+    .Returns(true);
+
+// Match a null string
+mock.Protected()
+    .Setup("Remove", ItExpr.IsNull<string>())
+    .Throws(new ArgumentNullException("key"));
+
+// Match a string by regex
+mock.Protected()
+    .Setup<int>("Score", ItExpr.IsRegex(@"^\w+$"))
+    .Returns(100);
+```
+
+## Verifying protected calls
+
+```csharp
+mock.Protected()
+    .Verify("ValidateDocument", Times.Once(), ItExpr.IsAny<string>());
+
+mock.Protected()
+    .Verify<string>("BuildHeader", Times.AtLeastOnce(), ItExpr.IsAny<DateTime>());
+```
+
+For property getters and setters:
+
+```csharp
+mock.Protected()
+    .VerifyGet<string>("Title", Times.Once());
+
+mock.Protected()
+    .VerifySet<string>("Title", Times.Once(), ItExpr.IsAny<string>());
+```
+
+## Strongly-typed setup with As\<TAnalog\>()
+
+If you have an interface (or any type) whose public member signatures match the protected members of the class you are mocking, you can use `.As<TAnalog>()` for a fully type-safe experience that eliminates magic strings:
+
+```csharp
+// Interface that mirrors the protected members
+public interface IDocumentProcessorInternals
+{
+    void ValidateDocument(string path);
+    string BuildHeader(DateTime date);
+}
+```
+
+```csharp
+var mock = new Mock<DocumentProcessor>();
+
+mock.Protected()
+    .As<IDocumentProcessorInternals>()
+    .Setup(x => x.ValidateDocument(It.IsAny<string>()))
+    .Verifiable();
+
+mock.Object.Process("report.pdf");
+
+mock.Protected()
+    .As<IDocumentProcessorInternals>()
+    .Verify(x => x.ValidateDocument(It.IsAny<string>()), Times.Once());
+```
+
+With `.As<TAnalog>()` you get the same lambda-based API as regular setups, including full IntelliSense and refactoring support.
+
+<Tip>
+Prefer `.As<TAnalog>()` over the string-based API when the analog interface is available. Typos in method names are caught at compile time rather than at runtime.
+</Tip>
+
+## Setting up protected property getters and setters
+
+```csharp
+// Getter
+mock.Protected()
+    .SetupGet<string>("ConnectionString")
+    .Returns("Server=localhost;Database=test");
+
+// Setter (receives the value being assigned)
+mock.Protected()
+    .SetupSet<string>("ConnectionString", ItExpr.IsAny<string>())
+    .Verifiable();
+```
+
+## Complete example
+
+```csharp
+public abstract class PaymentGateway
+{
+    public bool Charge(decimal amount)
+    {
+        if (!ValidateAmount(amount))
+            return false;
+
+        return SubmitCharge(amount);
+    }
+
+    protected virtual bool ValidateAmount(decimal amount) => amount > 0;
+    protected abstract bool SubmitCharge(decimal amount);
+}
+
+[Fact]
+public void Charge_ReturnsFalse_WhenValidationFails()
+{
+    var mock = new Mock<PaymentGateway>();
+
+    mock.Protected()
+        .Setup<bool>("ValidateAmount", ItExpr.IsAny<decimal>())
+        .Returns(false);
+
+    // SubmitCharge should never be called when validation fails
+    mock.Protected()
+        .Setup<bool>("SubmitCharge", ItExpr.IsAny<decimal>())
+        .Returns(true);
+
+    var result = mock.Object.Charge(50m);
+
+    Assert.False(result);
+    mock.Protected()
+        .Verify<bool>("SubmitCharge", Times.Never(), ItExpr.IsAny<decimal>());
+}
+```

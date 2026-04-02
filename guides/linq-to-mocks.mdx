@@ -1,0 +1,137 @@
+---
+title: "LINQ to mocks"
+description: "Create pre-configured mock objects inline using Mock.Of<T>() and LINQ query expressions."
+---
+
+LINQ to mocks is a shorthand for creating mocks whose setup is expressed as a LINQ predicate rather than a sequence of `.Setup()` calls. It is most useful when a test needs a pre-configured object but does not need to verify interactions on it afterward.
+
+## Mock.Of\<T\>()
+
+`Mock.Of<T>()` returns the mock's `.Object` directly — not the `Mock<T>` wrapper — so you can pass it straight to the code under test:
+
+```csharp
+// Returns an IRepository whose GetById always returns a specific user
+IRepository repo = Mock.Of<IRepository>(r =>
+    r.GetById(42) == new User { Id = 42, Name = "Alice" });
+
+var sut = new UserService(repo);
+var user = sut.Load(42);
+
+Assert.Equal("Alice", user.Name);
+```
+
+Compare this to the equivalent `new Mock<T>()` approach:
+
+<CodeGroup>
+
+```csharp Mock.Of<T>()
+IRepository repo = Mock.Of<IRepository>(r =>
+    r.GetById(42) == new User { Id = 42, Name = "Alice" });
+```
+
+```csharp new Mock<T>()
+var repoMock = new Mock<IRepository>();
+repoMock.Setup(r => r.GetById(42))
+        .Returns(new User { Id = 42, Name = "Alice" });
+
+IRepository repo = repoMock.Object;
+```
+
+</CodeGroup>
+
+## Configuring properties
+
+Property access is expressed as equality:
+
+```csharp
+IConfiguration config = Mock.Of<IConfiguration>(c =>
+    c.ConnectionString == "Server=localhost" &&
+    c.MaxRetries       == 3 &&
+    c.EnableLogging    == true);
+```
+
+## Chaining multiple conditions
+
+Combine conditions with `&&`. Every term becomes an independent setup:
+
+```csharp
+IProductService svc = Mock.Of<IProductService>(s =>
+    s.GetPrice("SKU-001")  == 9.99m &&
+    s.GetPrice("SKU-002")  == 14.99m &&
+    s.IsAvailable("SKU-001") == true);
+```
+
+## Mock.Get — retrieving the underlying Mock\<T\>
+
+`Mock.Of<T>()` returns the mock object, not the `Mock<T>` wrapper. Use `Mock.Get()` to retrieve the wrapper when you need to add more setups or run verifications:
+
+```csharp
+IRepository repo = Mock.Of<IRepository>(r =>
+    r.GetById(1) == new User { Id = 1, Name = "Bob" });
+
+// Later — add an additional setup or verify
+Mock<IRepository> repoMock = Mock.Get(repo);
+
+repoMock.Setup(r => r.Save(It.IsAny<User>())).Returns(true);
+repoMock.Verify(r => r.GetById(1), Times.Once());
+```
+
+<Warning>
+Calling `Mock.Get()` on an object that was not created by Moq throws `ArgumentException`. Only call it on objects returned by `Mock.Of<T>()` or `mock.Object`.
+</Warning>
+
+## When to use LINQ to mocks vs new Mock\<T\>()
+
+| Situation | Recommendation |
+|---|---|
+| Dependency only provides data, no interactions to verify | `Mock.Of<T>()` |
+| Need to verify method calls or call counts | `new Mock<T>()` |
+| Need to set up sequences, callbacks, or throws | `new Mock<T>()` |
+| Creating several pre-configured stubs inline | `Mock.Of<T>()` |
+| MockBehavior.Strict is required | `new Mock<T>(MockBehavior.Strict)` |
+
+## Mocks.Of\<T\>() — querying multiple mocks
+
+The static `Mocks` class exposes `Of<T>()`, which returns an `IQueryable<T>`. You can use standard LINQ query syntax to create multiple mocks matching a specification:
+
+```csharp
+using Moq;
+
+// Create 10 mocks, each configured with a different price
+var products = Mocks.Of<IProduct>(p => p.IsAvailable == true)
+                    .Take(10)
+                    .ToList();
+
+Assert.All(products, p => Assert.True(p.IsAvailable));
+```
+
+Each element drawn from the queryable is a separate mock instance. The sequence is infinite, so always call `.Take(n)` or `.First()`.
+
+### LINQ query syntax
+
+```csharp
+var admins = (from user in Mocks.Of<IUser>()
+              where user.Role == "Admin" && user.IsActive == true
+              select user)
+             .Take(5)
+             .ToList();
+```
+
+### Using MockRepository
+
+`MockRepository` exposes the same `Of<T>()` API so that all mocks are tracked under the repository and can be verified together:
+
+```csharp
+var repo = new MockRepository(MockBehavior.Default);
+
+IProductService svc = repo.Of<IProductService>(s =>
+    s.GetPrice("SKU-001") == 9.99m).First();
+
+// ... run test ...
+
+repo.VerifyAll();
+```
+
+<Tip>
+`Mocks.Of<T>()` and `MockRepository.Of<T>()` internally call `SetupAllProperties()` on each mock (when `MockBehavior` is not `Strict`), so every property automatically gets and stores values.
+</Tip>

@@ -1,0 +1,226 @@
+---
+title: "Async mocking"
+description: "Return tasks, simulate latency, and throw exceptions from async methods using ReturnsAsync and ThrowsAsync."
+---
+
+Moq provides first-class support for `Task<T>`, `ValueTask<T>`, plain `Task`, and `ValueTask` via the `ReturnsAsync` and `ThrowsAsync` extension methods. These are thin wrappers over `.Returns()` that produce already-completed tasks so your async code under test awaits them without blocking.
+
+## ReturnsAsync — returning a value
+
+Use `ReturnsAsync` on any setup whose return type is `Task<T>` or `ValueTask<T>`:
+
+```csharp
+var mock = new Mock<IUserRepository>();
+
+mock.Setup(r => r.GetByIdAsync(42))
+    .ReturnsAsync(new User { Id = 42, Name = "Alice" });
+
+var user = await mock.Object.GetByIdAsync(42);
+Assert.Equal("Alice", user.Name);
+```
+
+`ReturnsAsync` works identically for `ValueTask<T>`:
+
+```csharp
+mock.Setup(r => r.GetByIdAsync(42))
+    .ReturnsAsync(new User { Id = 42, Name = "Alice" });
+// Works whether GetByIdAsync returns Task<User> or ValueTask<User>
+```
+
+## ReturnsAsync — dynamic return value
+
+Pass a `Func<TResult>` to compute the return value lazily on each call:
+
+```csharp
+var counter = 0;
+
+mock.Setup(r => r.GetCountAsync())
+    .ReturnsAsync(() => ++counter);
+
+Assert.Equal(1, await mock.Object.GetCountAsync());
+Assert.Equal(2, await mock.Object.GetCountAsync());
+```
+
+## Mocking plain Task (void async)
+
+For methods that return `Task` without a result, use `.Returns(Task.CompletedTask)`:
+
+```csharp
+mock.Setup(s => s.SaveAsync(It.IsAny<User>()))
+    .Returns(Task.CompletedTask);
+
+await mock.Object.SaveAsync(new User());
+```
+
+For `ValueTask` (void):
+
+```csharp
+mock.Setup(s => s.FlushAsync())
+    .Returns(new ValueTask());
+```
+
+## ThrowsAsync — throwing from an async method
+
+`ThrowsAsync` configures a setup to return a faulted task. The exception is surfaced when the caller awaits:
+
+<CodeGroup>
+
+```csharp Task<T>
+mock.Setup(r => r.GetByIdAsync(It.IsAny<int>()))
+    .ThrowsAsync(new NotFoundException("User not found"));
+```
+
+```csharp Task (void)
+mock.Setup(s => s.SaveAsync(It.IsAny<User>()))
+    .ThrowsAsync(new DatabaseException("Connection lost"));
+```
+
+```csharp ValueTask<T>
+mock.Setup(r => r.GetByIdAsync(It.IsAny<int>()))
+    .ThrowsAsync(new NotFoundException("User not found"));
+// Works for both Task<T> and ValueTask<T>
+```
+
+</CodeGroup>
+
+```csharp
+await Assert.ThrowsAsync<NotFoundException>(
+    () => mock.Object.GetByIdAsync(99));
+```
+
+## Simulating latency with delay overloads
+
+The delay overloads of `ReturnsAsync` and `ThrowsAsync` make the returned task complete after the specified duration. These are useful for testing timeout logic and cancellation handling.
+
+### Fixed delay
+
+```csharp
+mock.Setup(s => s.FetchDataAsync())
+    .ReturnsAsync(data, delay: TimeSpan.FromMilliseconds(200));
+```
+
+### Random delay within a range
+
+```csharp
+mock.Setup(s => s.FetchDataAsync())
+    .ReturnsAsync(
+        data,
+        minDelay: TimeSpan.FromMilliseconds(50),
+        maxDelay: TimeSpan.FromMilliseconds(300));
+```
+
+### Random delay with a seeded generator (deterministic tests)
+
+Pass your own `Random` instance to make the delay reproducible:
+
+```csharp
+var rng = new Random(seed: 42);
+
+mock.Setup(s => s.FetchDataAsync())
+    .ReturnsAsync(
+        data,
+        minDelay: TimeSpan.FromMilliseconds(50),
+        maxDelay: TimeSpan.FromMilliseconds(300),
+        random: rng);
+```
+
+The same delay overloads exist on `ThrowsAsync`:
+
+```csharp
+mock.Setup(s => s.FetchDataAsync())
+    .ThrowsAsync(
+        new TimeoutException(),
+        delay: TimeSpan.FromSeconds(1));
+```
+
+<Warning>
+The delay overloads use `Task.Delay` internally. In unit tests this introduces a real wall-clock wait. For latency-sensitive test suites, prefer the zero-delay overloads and test timeout/cancellation logic with a mock clock or `CancellationToken` instead.
+</Warning>
+
+## Mocking ValueTask\<T\>
+
+`ReturnsAsync` and `ThrowsAsync` have explicit overloads for `ValueTask<T>` and `ValueTask`. The call site is identical — Moq dispatches to the correct overload based on the method's return type:
+
+```csharp
+public interface ICache
+{
+    ValueTask<string?> GetAsync(string key);
+    ValueTask SetAsync(string key, string value);
+}
+
+var cacheMock = new Mock<ICache>();
+
+cacheMock.Setup(c => c.GetAsync("session:1"))
+         .ReturnsAsync("abc123");
+
+cacheMock.Setup(c => c.SetAsync(It.IsAny<string>(), It.IsAny<string>()))
+         .Returns(new ValueTask());
+
+var value = await cacheMock.Object.GetAsync("session:1");
+Assert.Equal("abc123", value);
+```
+
+## Combining with Callback
+
+You can combine `ReturnsAsync` with `.Callback()` to capture arguments and return a value in the same setup:
+
+```csharp
+var savedUsers = new List<User>();
+
+mock.Setup(r => r.SaveAsync(It.IsAny<User>()))
+    .Callback((User u) => savedUsers.Add(u))
+    .Returns(Task.CompletedTask);
+
+await mock.Object.SaveAsync(new User { Id = 1, Name = "Bob" });
+
+Assert.Single(savedUsers);
+Assert.Equal("Bob", savedUsers[0].Name);
+```
+
+## Combining SetupSequence with ReturnsAsync
+
+`SetupSequence` works with async methods too, using `ReturnsAsync` on the sequential result:
+
+```csharp
+mock.SetupSequence(r => r.GetCountAsync())
+    .ReturnsAsync(1)    // first call
+    .ReturnsAsync(2)    // second call
+    .ThrowsAsync(new InvalidOperationException("exhausted")); // third call
+```
+
+For methods returning plain `Task`, use `.PassAsync()`:
+
+```csharp
+mock.SetupSequence(s => s.SaveAsync(It.IsAny<User>()))
+    .PassAsync()        // first call succeeds
+    .ThrowsAsync(new IOException("disk full")); // second call fails
+```
+
+## Example: testing an async service call
+
+```csharp
+[Fact]
+public async Task OrderService_ReturnsOrder_WhenRepositorySucceeds()
+{
+    // Arrange
+    var repoMock  = new Mock<IOrderRepository>();
+    var emailMock = new Mock<IEmailService>();
+
+    repoMock.Setup(r => r.GetAsync(101))
+            .ReturnsAsync(new Order { Id = 101, Status = OrderStatus.Pending });
+
+    emailMock.Setup(e => e.SendConfirmationAsync(It.IsAny<Order>()))
+             .Returns(Task.CompletedTask);
+
+    var sut = new OrderService(repoMock.Object, emailMock.Object);
+
+    // Act
+    var order = await sut.LoadAndNotifyAsync(101);
+
+    // Assert
+    Assert.Equal(101, order.Id);
+    emailMock.Verify(
+        e => e.SendConfirmationAsync(It.Is<Order>(o => o.Id == 101)),
+        Times.Once());
+}
+```

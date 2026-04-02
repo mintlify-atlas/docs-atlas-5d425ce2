@@ -1,0 +1,166 @@
+---
+title: "Creating mocks"
+description: "Instantiate Mock<T>, access the mocked object, pass constructor arguments, choose behavior, and implement additional interfaces."
+---
+
+A mock is created by constructing a `Mock<T>` instance, where `T` is the type you want to replace in your test. `T` can be any interface, or a class with at least one `abstract` or `virtual` member.
+
+## Basic instantiation
+
+Pass the type as a generic argument. No arguments are required.
+
+```csharp
+var mock = new Mock<IWarehouse>();
+```
+
+<Note>
+  Only interfaces and classes with abstract or virtual members can be mocked. Sealed classes and static classes cannot be mocked.
+</Note>
+
+## Accessing the mocked object
+
+`Mock<T>` is the wrapper. To get the object that your production code will receive, use `mock.Object`.
+
+```csharp
+var mock = new Mock<IWarehouse>();
+
+// Pass the mocked instance to the code under test
+order.Fill(mock.Object);
+```
+
+`mock.Object` returns a proxy that implements `T`. It is lazily created — the proxy is not generated until the first access of `Object`.
+
+## Passing constructor arguments
+
+When mocking a **class** (not an interface), you can pass constructor arguments to `Mock<T>`. Moq selects the best matching constructor based on the argument types.
+
+<CodeGroup>
+
+```csharp params array
+// Moq finds the constructor matching (string, int)
+var mock = new Mock<FileLogger>("logs/test.log", 1024);
+```
+
+```csharp expression syntax
+// Constructor call using a lambda expression (type-safe)
+var mock = new Mock<FileLogger>(() => new FileLogger("logs/test.log", 1024));
+```
+
+```csharp behavior + args
+// Specify behavior and constructor arguments together
+var mock = new Mock<FileLogger>(MockBehavior.Strict, "logs/test.log", 1024);
+```
+
+</CodeGroup>
+
+<Warning>
+  You cannot pass constructor arguments when mocking an interface — interfaces have no constructors. Attempting to do so throws an `ArgumentException`.
+</Warning>
+
+## MockBehavior: Loose vs Strict
+
+`MockBehavior` controls what happens when a method is called on the mock without a matching setup.
+
+<Tabs>
+  <Tab title="Loose (default)">
+    `MockBehavior.Loose` (also `MockBehavior.Default`) never throws for unmatched calls. It returns default values instead:
+
+    - `null` for reference types
+    - `0` for numeric value types
+    - Empty arrays and enumerables
+
+    ```csharp
+    // Equivalent — both use MockBehavior.Loose
+    var mock = new Mock<IWarehouse>();
+    var mock = new Mock<IWarehouse>(MockBehavior.Loose);
+    var mock = new Mock<IWarehouse>(MockBehavior.Default);
+
+    // Calling a method with no setup returns default(int) == 0
+    int count = mock.Object.GetStock("TALISKER"); // returns 0, no exception
+    ```
+  </Tab>
+  <Tab title="Strict">
+    `MockBehavior.Strict` throws a `MockException` for every invocation that does not have a corresponding setup.
+
+    ```csharp
+    var mock = new Mock<IWarehouse>(MockBehavior.Strict);
+
+    // No setup for GetStock — this throws MockException
+    int count = mock.Object.GetStock("TALISKER");
+    ```
+
+    Use `Strict` when you want to ensure that only the interactions you have explicitly set up are allowed. It makes missing setups visible immediately rather than silently returning defaults.
+  </Tab>
+</Tabs>
+
+<Tip>
+  Start with `Loose` during early development and switch individual mocks to `Strict` once you know exactly which calls to expect. `Strict` mocks are better for high-confidence tests of narrow units.
+</Tip>
+
+## Implementing additional interfaces with `As<TInterface>()`
+
+A single mock object can implement more than one interface. Use `mock.As<TInterface>()` to add an interface to the mock and obtain a `Mock<TInterface>` view that you can set up separately.
+
+```csharp
+var mock = new Mock<IProcessor>();
+mock.Setup(x => x.Execute("ping"));
+
+// Add IDisposable to the same proxy object
+var disposable = mock.As<IDisposable>();
+disposable.Setup(d => d.Dispose()).Verifiable();
+
+// mock.Object implements both IProcessor and IDisposable
+IProcessor processor = mock.Object;
+IDisposable resource = (IDisposable)mock.Object;
+```
+
+<Warning>
+  `As<TInterface>()` must be called **before** accessing `mock.Object` for the first time. Once the proxy has been generated, no new interfaces can be added. Calling `As<TInterface>()` after `Object` has been accessed throws an `InvalidOperationException`.
+</Warning>
+
+`As<TInterface>()` accepts only interfaces. Passing a class type throws `ArgumentException`.
+
+## Retrieving a mock from a typed instance with `Mock.Get<T>()`
+
+Sometimes your code returns a typed object (e.g., from a factory or a property) and you need to add setups or verify against it. Use the static `Mock.Get<T>()` to recover the `Mock<T>` from the object instance.
+
+```csharp
+// Suppose GetMockContext() returns an already-mocked object
+HttpContextBase context = GetMockContext();
+
+// Retrieve the Mock<T> wrapper from the typed instance
+Mock<HttpRequestBase> request = Mock.Get(context.Request);
+
+// Now you can add setups or verify on it
+request.Setup(req => req.AppRelativeCurrentExecutionFilePath)
+       .Returns("/home");
+```
+
+<Note>
+  `Mock.Get<T>()` throws `ArgumentException` if the object was not created by Moq.
+</Note>
+
+## Complete example
+
+```csharp
+public interface IWarehouse
+{
+    bool HasInventory(string product, int quantity);
+    void Remove(string product, int quantity);
+    int GetStock(string product);
+    bool IsClosed { get; }
+}
+
+// Create a loose mock (default)
+var warehouse = new Mock<IWarehouse>();
+
+// Access the mocked object
+IWarehouse instance = warehouse.Object;
+
+// Add a secondary interface
+var disposable = warehouse.As<IDisposable>();
+disposable.Setup(d => d.Dispose());
+
+// Retrieve the mock back from the typed instance
+Mock<IWarehouse> recovered = Mock.Get(warehouse.Object);
+```

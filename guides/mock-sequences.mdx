@@ -1,0 +1,144 @@
+---
+title: "Mock sequences"
+description: "Enforce strict call ordering across one or more mocks using MockSequence."
+---
+
+Use `MockSequence` when your test needs to assert that methods are called in a specific order. Setups registered in a sequence only match when reached in turn — a setup at position 2 will not fire until position 1 has been matched.
+
+## When to use sequences
+
+Sequences are appropriate when:
+
+- A workflow has mandatory steps that must happen in order (e.g., open → write → close).
+- Multiple collaborators must be called in a specific sequence.
+- You want a test to fail immediately when order is violated rather than detecting it during verification.
+
+For tests that only care about *whether* methods were called (not their order), use plain setups and `Times` verification instead.
+
+## Creating a sequence
+
+<Steps>
+  <Step title="Create a MockSequence">
+    ```csharp
+    var sequence = new MockSequence();
+    ```
+  </Step>
+  <Step title="Register setups in order">
+    Use `mock.InSequence(sequence).Setup(...)` for each step. Setups are numbered in the order they are registered.
+
+    ```csharp
+    mock.InSequence(sequence)
+        .Setup(x => x.Open())
+        .Verifiable();
+
+    mock.InSequence(sequence)
+        .Setup(x => x.Write("hello"))
+        .Verifiable();
+
+    mock.InSequence(sequence)
+        .Setup(x => x.Close())
+        .Verifiable();
+    ```
+  </Step>
+  <Step title="Run the code under test">
+    ```csharp
+    sut.Run(mock.Object);
+    ```
+  </Step>
+  <Step title="Verify">
+    ```csharp
+    mock.Verify();
+    ```
+  </Step>
+</Steps>
+
+## Full example
+
+```csharp
+[Fact]
+public void FileWriter_OpensWritesAndCloses_InOrder()
+{
+    var fileMock = new Mock<IFileHandle>(MockBehavior.Strict);
+    var sequence = new MockSequence();
+
+    fileMock.InSequence(sequence)
+            .Setup(f => f.Open("/tmp/out.txt"))
+            .Verifiable();
+
+    fileMock.InSequence(sequence)
+            .Setup(f => f.Write("line one"))
+            .Verifiable();
+
+    fileMock.InSequence(sequence)
+            .Setup(f => f.Write("line two"))
+            .Verifiable();
+
+    fileMock.InSequence(sequence)
+            .Setup(f => f.Close())
+            .Verifiable();
+
+    var sut = new FileWriter(fileMock.Object);
+    sut.WriteLines("/tmp/out.txt", new[] { "line one", "line two" });
+
+    fileMock.Verify();
+}
+```
+
+If `Write` is called before `Open`, the setup at position 1 does not match (because position 0 has not been satisfied), and — with `MockBehavior.Strict` — Moq throws immediately.
+
+<Note>
+`MockBehavior.Strict` is recommended with sequences. Without it, an out-of-order call returns the default value instead of throwing, which can let ordering bugs go undetected.
+</Note>
+
+## Spanning multiple mocks
+
+A single `MockSequence` can coordinate calls across different mocks:
+
+```csharp
+var sequence   = new MockSequence();
+var authMock   = new Mock<IAuthService>(MockBehavior.Strict);
+var orderMock  = new Mock<IOrderService>(MockBehavior.Strict);
+var emailMock  = new Mock<IEmailService>(MockBehavior.Strict);
+
+authMock.InSequence(sequence)
+        .Setup(a => a.Authenticate("user", "pass"))
+        .Returns(true);
+
+orderMock.InSequence(sequence)
+         .Setup(o => o.PlaceOrder(It.IsAny<Cart>()))
+         .Returns(new OrderResult { OrderId = 99 });
+
+emailMock.InSequence(sequence)
+         .Setup(e => e.Send(It.IsAny<string>(), "Order confirmed"))
+         .Verifiable();
+
+var sut = new CheckoutService(authMock.Object, orderMock.Object, emailMock.Object);
+sut.Checkout("user", "pass", cart);
+
+emailMock.Verify();
+```
+
+## Cyclic sequences
+
+Set `Cyclic = true` to repeat the sequence from the beginning once the last step is matched:
+
+```csharp
+var sequence = new MockSequence { Cyclic = true };
+
+mock.InSequence(sequence)
+    .Setup(x => x.Ping())
+    .Returns("A");
+
+mock.InSequence(sequence)
+    .Setup(x => x.Ping())
+    .Returns("B");
+
+Assert.Equal("A", mock.Object.Ping()); // step 0
+Assert.Equal("B", mock.Object.Ping()); // step 1
+Assert.Equal("A", mock.Object.Ping()); // wraps back to step 0
+Assert.Equal("B", mock.Object.Ping()); // step 1 again
+```
+
+<Tip>
+Cyclic sequences are useful when testing retry loops or polling code that alternates between states on each call.
+</Tip>

@@ -1,0 +1,175 @@
+---
+title: "Callbacks"
+description: "Execute custom code when a mocked method is called, capture arguments, and call the real base implementation."
+---
+
+Callbacks let you run arbitrary code when a setup is matched — capturing arguments, counting calls, triggering side effects, or asserting on values inline.
+
+## Basic callback
+
+Use `.Callback(Action)` to execute code whenever the mocked method is called.
+
+```csharp
+var called = false;
+
+mock.Setup(x => x.Execute())
+    .Callback(() => called = true);
+
+mock.Object.Execute();
+
+Assert.True(called);
+```
+
+## Callback with arguments
+
+The typed overloads receive the exact arguments passed to the invocation. Declare the argument types in the lambda signature and Moq will pass the values through.
+
+```csharp
+var receivedCommand = string.Empty;
+
+mock.Setup(x => x.Execute(It.IsAny<string>()))
+    .Callback((string command) => receivedCommand = command);
+
+mock.Object.Execute("deploy");
+
+Assert.Equal("deploy", receivedCommand);
+```
+
+For methods with multiple parameters, use the corresponding generic overload:
+
+```csharp
+mock.Setup(x => x.Send(It.IsAny<string>(), It.IsAny<int>()))
+    .Callback((string message, int priority) =>
+    {
+        Console.WriteLine($"Sending '{message}' with priority {priority}");
+    });
+```
+
+<Note>
+The callback delegate's parameter types must match the method signature exactly. If they don't, Moq throws at setup time.
+</Note>
+
+## Callbacks on void methods
+
+Void methods support `.Callback()` directly — there is no `.Returns()` to chain afterward:
+
+```csharp
+var logEntries = new List<string>();
+
+mock.Setup(x => x.Log(It.IsAny<string>()))
+    .Callback((string message) => logEntries.Add(message));
+
+mock.Object.Log("started");
+mock.Object.Log("finished");
+
+Assert.Equal(new[] { "started", "finished" }, logEntries);
+```
+
+## Callbacks on value-returning methods
+
+After `.Callback()`, you can chain `.Returns()` to specify the return value. The callback fires before the return value is produced.
+
+```csharp
+mock.Setup(x => x.Execute(It.IsAny<string>()))
+    .Callback((string command) => Console.WriteLine(command))
+    .Returns(true);
+```
+
+Both the callback and the return value are applied on every matching invocation.
+
+## Common use cases
+
+<AccordionGroup>
+  <Accordion title="Capturing arguments for later assertion">
+    Collect invocation arguments into a list to assert on them after the code under test runs.
+
+    ```csharp
+    var capturedIds = new List<int>();
+
+    mock.Setup(x => x.Delete(It.IsAny<int>()))
+        .Callback((int id) => capturedIds.Add(id));
+
+    sut.DeleteAll(new[] { 1, 2, 3 });
+
+    Assert.Equal(new[] { 1, 2, 3 }, capturedIds);
+    ```
+  </Accordion>
+  <Accordion title="Counting calls">
+    Track how many times a method was called without using `.Verify()`.
+
+    ```csharp
+    var callCount = 0;
+
+    mock.Setup(x => x.Refresh())
+        .Callback(() => callCount++);
+
+    sut.Run();
+
+    Assert.Equal(3, callCount);
+    ```
+  </Accordion>
+  <Accordion title="Triggering side effects">
+    Simulate state changes on other collaborators when a method is called.
+
+    ```csharp
+    mock.Setup(x => x.Commit())
+        .Callback(() => stateTracker.MarkDirty());
+    ```
+  </Accordion>
+  <Accordion title="Inspecting by-ref parameters">
+    Use a named delegate to work with `ref` and `out` parameters.
+
+    ```csharp
+    delegate void ParseAction(string input, ref int result);
+
+    mock.Setup(x => x.TryParse(It.IsAny<string>(), ref It.Ref<int>.IsAny))
+        .Callback(new ParseAction((string input, ref int result) =>
+        {
+            Console.WriteLine($"Parsing: {input}");
+        }))
+        .Returns(true);
+    ```
+  </Accordion>
+  <Accordion title="Inspecting generic type arguments">
+    When a setup uses `It.IsAnyType`, use `InvocationAction` to receive the full `IInvocation` and inspect the generic type arguments.
+
+    ```csharp
+    mock.Setup(m => m.Process<It.IsAnyType>(It.IsAny<It.IsAnyType>()))
+        .Callback(new InvocationAction(invocation =>
+        {
+            var typeArg = invocation.Method.GetGenericArguments()[0];
+            Console.WriteLine($"Called with type: {typeArg.Name}");
+        }));
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Calling the base implementation
+
+Use `.CallBase()` to delegate to the real implementation of the method on the underlying class. This is useful when you are mocking a concrete class and want most methods to behave normally while overriding only a few.
+
+```csharp
+var mock = new Mock<OrderService> { CallBase = true };
+
+// Override just one method
+mock.Setup(x => x.GetTax(It.IsAny<decimal>()))
+    .Returns(0m);
+
+// All other methods execute the real implementation
+var result = mock.Object.PlaceOrder(cart);
+```
+
+You can also enable `CallBase` on a per-setup basis:
+
+```csharp
+mock.Setup(x => x.Validate(It.IsAny<Order>()))
+    .CallBase();
+```
+
+<Tip>
+Setting `mock.CallBase = true` on the `Mock<T>` instance is equivalent to calling `.CallBase()` on every setup. Use the instance-level flag when you want real behavior by default and only need to override specific methods.
+</Tip>
+
+<Warning>
+`.CallBase()` only works on virtual or abstract members. Calling it on a non-virtual method has no effect — Moq cannot intercept non-virtual calls.
+</Warning>

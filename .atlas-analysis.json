@@ -1,0 +1,98 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Moq",
+  "projectDescription": "The most popular and friendly mocking library for .NET, enabling developers to create type-safe mock objects using lambda expressions and LINQ.",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "guides/creating-mocks",
+              "guides/setups",
+              "guides/argument-matching",
+              "guides/verification"
+            ]
+          },
+          {
+            "group": "Advanced Usage",
+            "pages": [
+              "guides/callbacks",
+              "guides/raising-events",
+              "guides/protected-members",
+              "guides/linq-to-mocks",
+              "guides/mock-sequences",
+              "guides/async-mocking"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/mock-behaviors",
+              "reference/times",
+              "reference/mock-repository",
+              "reference/capture",
+              "reference/faq"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Type-safe mock creation using lambda expressions and LINQ expression trees",
+    "No Record/Replay idioms — intuitive Arrange/Act/Assert pattern",
+    "Mock both interfaces and abstract/virtual class members",
+    "Flexible argument matching with It class (IsAny, IsIn, IsRegex, custom predicates)",
+    "Strict and Loose mock behaviors via MockBehavior enum",
+    "LINQ to Mocks for concise inline mock creation with Mock.Of<T>()",
+    "Async support with ReturnsAsync and ThrowsAsync extensions",
+    "Event interception and raising with mock.Raise()",
+    "Protected member mocking via Protected() extension",
+    "Parameter capture with Capture.In() for post-call assertions",
+    "Sequential setup with MockSequence for ordered call expectations",
+    "MockRepository for centralized multi-mock management and batch verification"
+  ],
+  "publicApiSurface": [
+    "Mock<T>",
+    "Mock.Of<T>()",
+    "Mock.Get<T>()",
+    "MockBehavior (Strict, Loose, Default)",
+    "It.IsAny<T>()",
+    "It.Is<T>(predicate)",
+    "It.IsIn<T>()",
+    "It.IsRegex()",
+    "It.IsNotNull<T>()",
+    "Times (Once, AtLeastOnce, Never, Exactly, AtMost, etc.)",
+    "MockRepository",
+    "MockSequence",
+    "Capture.In<T>()",
+    "Capture.With<T>()",
+    "mock.Setup()",
+    "mock.SetupGet()",
+    "mock.SetupSet()",
+    "mock.SetupProperty()",
+    "mock.SetupAllProperties()",
+    "mock.Verify()",
+    "mock.VerifyAll()",
+    "mock.Raise()",
+    "mock.As<T>()",
+    "mock.Protected()",
+    "ReturnsExtensions.ReturnsAsync()",
+    "ReturnsExtensions.ThrowsAsync()"
+  ]
+}

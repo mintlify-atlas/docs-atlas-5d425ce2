@@ -1,0 +1,75 @@
+---
+title: 'Installation'
+description: 'Add Moq to your .NET test project using NuGet.'
+keywords: ['moq', 'install', 'nuget', 'dotnet', 'package manager']
+---
+
+Moq is distributed as a NuGet package and supports .NET Framework 4.6.2, .NET Standard 2.0, .NET Standard 2.1, and .NET 6.0.
+
+<Note>
+  The Moq package is published at [nuget.org/packages/Moq](https://www.nuget.org/packages/Moq).
+</Note>
+
+## Install the package
+
+<CodeGroup>
+
+```bash .NET CLI
+dotnet add package Moq
+```
+
+```powershell Package Manager Console
+Install-Package Moq
+```
+
+</CodeGroup>
+
+Run the command from your test project directory. Both commands install the latest stable release and add the package reference to your `.csproj` file automatically.
+
+## Supported target frameworks
+
+| Target framework   | Identifier          |
+| ------------------ | ------------------- |
+| .NET Framework 4.6.2 | `net462`          |
+| .NET Standard 2.0  | `netstandard2.0`    |
+| .NET Standard 2.1  | `netstandard2.1`    |
+| .NET 6.0           | `net6.0`            |
+
+NuGet selects the best-matching asset for your project automatically.
+
+## Add the using directive
+
+Add the following at the top of each test file that uses Moq:
+
+```csharp
+using Moq;
+```
+
+## Dependencies
+
+Moq depends on [Castle.Core](https://www.nuget.org/packages/Castle.Core) (version 5.2.1 or later) for dynamic proxy generation. NuGet resolves and installs this dependency automatically — no manual steps required.
+
+<Tip>
+  You do not need to reference `Castle.Core` directly in your project. Moq's package metadata declares it as a dependency and NuGet handles the rest.
+</Tip>
+
+## Verify the installation
+
+After installing, confirm that Moq is listed in your project file:
+
+```xml
+<PackageReference Include="Moq" Version="4.*" />
+```
+
+Then create a quick smoke test to confirm everything resolves:
+
+```csharp
+using Moq;
+
+var mock = new Mock<IDisposable>();
+mock.Setup(d => d.Dispose());
+mock.Object.Dispose();
+mock.Verify(d => d.Dispose(), Times.Once());
+```
+
+If this compiles and the test passes, Moq is installed correctly.

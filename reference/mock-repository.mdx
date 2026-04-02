@@ -1,0 +1,147 @@
+---
+title: "MockRepository"
+description: "Create and verify multiple mocks centrally with a shared default behavior."
+keywords: ["MockRepository", "MockFactory", "VerifyAll", "Verify", "batch verification"]
+---
+
+`MockRepository` is a utility class that acts as a factory and registry for multiple mocks. When a test creates several mocks, using a repository lets you:
+
+- Apply a consistent `MockBehavior` to all mocks without repeating it on every `new Mock<T>(...)` call.
+- Call `repository.VerifyAll()` or `repository.Verify()` once at the end of the test instead of repeating the call on each individual mock.
+
+## Creating a repository
+
+Pass the default `MockBehavior` to the constructor. Every mock created through the repository uses this behavior unless you override it for a specific mock.
+
+```csharp
+var repository = new MockRepository(MockBehavior.Strict);
+```
+
+## Creating mocks
+
+### `repository.Create<T>()`
+
+Creates a mock using the repository's default behavior.
+
+```csharp
+var foo = repository.Create<IFoo>();
+var bar = repository.Create<IBar>();
+```
+
+### `repository.Create<T>(MockBehavior)`
+
+Creates a mock with a specific behavior, overriding the repository's default for this one mock.
+
+```csharp
+var repository = new MockRepository(MockBehavior.Strict);
+
+// This mock is Loose even though the repository default is Strict
+var foo = repository.Create<IFoo>(MockBehavior.Loose);
+
+// This mock uses the repository default (Strict)
+var bar = repository.Create<IBar>();
+```
+
+## Verifying mocks
+
+### `repository.Verify()`
+
+Verifies all setups that were explicitly marked as verifiable (via `.Verifiable()`) across every mock in the repository. Setups without `.Verifiable()` are not checked.
+
+```csharp
+repository.Verify();
+```
+
+### `repository.VerifyAll()`
+
+Verifies **all** setups across every mock in the repository, regardless of whether they were marked `.Verifiable()`. This is equivalent to calling `mock.VerifyAll()` on each mock individually.
+
+```csharp
+repository.VerifyAll();
+```
+
+<Note>
+  When the repository uses `MockBehavior.Strict`, any call to a mock member that has no matching setup throws a `MockException` immediately — before `VerifyAll()` is even reached. The two mechanisms are complementary: strict behavior catches unexpected calls at invocation time, while `VerifyAll()` catches expected calls that were never made.
+</Note>
+
+## Examples
+
+### Strict repository with `VerifyAll`
+
+Use this pattern when every setup must be exercised and any unexpected call should fail immediately.
+
+```csharp
+var repository = new MockRepository(MockBehavior.Strict);
+
+var foo = repository.Create<IFoo>();
+var bar = repository.Create<IBar>();
+
+// No need to call .Verifiable() — VerifyAll() checks everything
+foo.Setup(f => f.Do());
+bar.Setup(b => b.Redo());
+
+// Exercise the system under test here
+
+repository.VerifyAll();
+// All setups are checked. If any were never called, MockException is thrown.
+// Because the mocks are Strict, any unexpected invocation already threw.
+```
+
+### Loose repository with `Verify`
+
+Use this pattern when only a subset of setups are meaningful for the test's assertion.
+
+```csharp
+var repository = new MockRepository(MockBehavior.Loose);
+
+var foo = repository.Create<IFoo>();
+var bar = repository.Create<IBar>();
+
+// This setup WILL be verified by repository.Verify()
+foo.Setup(f => f.Do()).Verifiable();
+
+// This setup will NOT be verified — no .Verifiable() call
+foo.Setup(f => f.Calculate());
+
+// This setup WILL be verified by repository.Verify()
+bar.Setup(b => b.Redo()).Verifiable();
+
+// Exercise the system under test here
+// Members called without a matching setup return defaults, not exceptions
+
+repository.Verify();
+// Only the two .Verifiable() setups are checked
+```
+
+### Mixed behaviors
+
+Set the repository default to `Strict` but opt individual mocks into `Loose` when needed.
+
+```csharp
+var repository = new MockRepository(MockBehavior.Strict);
+
+// This mock tolerates unmatched calls
+var foo = repository.Create<IFoo>(MockBehavior.Loose);
+
+// This mock requires every call to have a setup
+var bar = repository.Create<IBar>();
+
+// Configure setups...
+
+// Exercise the system under test here
+
+repository.Verify();
+```
+
+## When to use `MockRepository` vs individual mocks
+
+| Situation | Recommendation |
+|---|---|
+| Single mock per test | Use `new Mock<T>()` directly; no need for a repository |
+| Multiple mocks with the same behavior | Use `MockRepository` to avoid repeating `MockBehavior` on each |
+| You want one `VerifyAll()` call to cover all mocks | Use `MockRepository` |
+| Mocks need different behaviors and you manage them independently | Use individual mocks or use `MockRepository` with per-mock behavior overrides |
+
+<Tip>
+  In xUnit, NUnit, or MSTest you can create the repository in the test class constructor or `[SetUp]` method and call `repository.VerifyAll()` in a `[TearDown]` or `IDisposable.Dispose` method to apply verification automatically to every test in the class.
+</Tip>

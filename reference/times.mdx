@@ -1,0 +1,187 @@
+---
+title: "Times"
+description: "Specify how many times a mocked member must be called when verifying."
+keywords: ["Times", "Verify", "invocation count", "Once", "AtLeastOnce", "Never", "Exactly", "Between"]
+---
+
+`Times` is a readonly struct that defines the expected number of invocations when calling `mock.Verify(...)`. Pass a `Times` value as the second argument to any `Verify` overload.
+
+```csharp
+mock.Verify(s => s.Send(It.IsAny<string>()), Times.Once());
+```
+
+When no `Times` argument is supplied, Moq defaults to `Times.AtLeastOnce()`.
+
+## Static factory methods
+
+### `Times.Once()`
+
+The member must have been called exactly one time.
+
+```csharp
+public static Times Once()
+```
+
+```csharp
+mock.Verify(s => s.Save(order), Times.Once());
+```
+
+---
+
+### `Times.AtLeastOnce()`
+
+The member must have been called one or more times. This is the **default** when you omit a `Times` argument.
+
+```csharp
+public static Times AtLeastOnce()
+```
+
+```csharp
+mock.Verify(s => s.Save(order)); // equivalent to Times.AtLeastOnce()
+mock.Verify(s => s.Save(order), Times.AtLeastOnce());
+```
+
+---
+
+### `Times.AtLeast(int callCount)`
+
+The member must have been called at least `callCount` times. `callCount` must be 1 or greater.
+
+```csharp
+public static Times AtLeast(int callCount)
+```
+
+```csharp
+mock.Verify(s => s.Retry(), Times.AtLeast(3));
+```
+
+---
+
+### `Times.AtMostOnce()`
+
+The member may have been called zero times or exactly one time — but not more.
+
+```csharp
+public static Times AtMostOnce()
+```
+
+```csharp
+mock.Verify(s => s.Flush(), Times.AtMostOnce());
+```
+
+---
+
+### `Times.AtMost(int callCount)`
+
+The member may have been called at most `callCount` times. `callCount` must be 0 or greater.
+
+```csharp
+public static Times AtMost(int callCount)
+```
+
+```csharp
+mock.Verify(s => s.Log(It.IsAny<string>()), Times.AtMost(5));
+```
+
+---
+
+### `Times.Exactly(int callCount)`
+
+The member must have been called exactly `callCount` times. `callCount` must be 0 or greater.
+
+```csharp
+public static Times Exactly(int callCount)
+```
+
+```csharp
+mock.Verify(s => s.Publish(It.IsAny<Event>()), Times.Exactly(3));
+```
+
+<Note>
+  `Times.Exactly(0)` and `Times.Never()` are equivalent — both assert that the member was never called.
+</Note>
+
+---
+
+### `Times.Never()`
+
+The member must not have been called at all.
+
+```csharp
+public static Times Never()
+```
+
+```csharp
+mock.Verify(s => s.Delete(It.IsAny<int>()), Times.Never());
+```
+
+---
+
+### `Times.Between(int callCountFrom, int callCountTo, Range rangeKind)`
+
+The member must have been called a number of times that falls within the range `[callCountFrom, callCountTo]` (inclusive) or `(callCountFrom, callCountTo)` (exclusive), depending on `rangeKind`.
+
+```csharp
+public static Times Between(int callCountFrom, int callCountTo, Range rangeKind)
+```
+
+```csharp
+// Called 2, 3, or 4 times (inclusive of both endpoints)
+mock.Verify(s => s.Poll(), Times.Between(2, 4, Range.Inclusive));
+
+// Called 3 times only (exclusive strips both endpoints: 2 < count < 4)
+mock.Verify(s => s.Poll(), Times.Between(2, 4, Range.Exclusive));
+```
+
+## The `Range` enum
+
+`Range` is used exclusively with `Times.Between` to control whether the boundary values themselves are valid.
+
+| Value | Meaning |
+|---|---|
+| `Range.Inclusive` | Both `callCountFrom` and `callCountTo` are valid counts |
+| `Range.Exclusive` | Only counts strictly between the two values are valid; the boundary values themselves are not |
+
+<Warning>
+  When using `Range.Exclusive`, the difference between `callCountFrom` and `callCountTo` must be greater than 1, otherwise there are no valid integer counts in the range and Moq throws `ArgumentOutOfRangeException` at construction time.
+</Warning>
+
+## Usage example
+
+```csharp
+public interface IEmailSender
+{
+    void Send(string to, string subject, string body);
+    bool IsConnected();
+}
+
+[Fact]
+public void ProcessBatch_SendsOneEmailPerItem()
+{
+    var mock = new Mock<IEmailSender>();
+    mock.Setup(e => e.IsConnected()).Returns(true);
+
+    var processor = new BatchProcessor(mock.Object);
+    processor.Process(new[] { "a@example.com", "b@example.com", "c@example.com" });
+
+    // Must have sent exactly 3 emails
+    mock.Verify(
+        e => e.Send(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+        Times.Exactly(3));
+
+    // Connectivity check must have happened at least once
+    mock.Verify(e => e.IsConnected(), Times.AtLeastOnce());
+
+    // No deletions should have occurred (method doesn't exist, but demonstrates Never)
+    // mock.Verify(e => e.Delete(), Times.Never());
+}
+```
+
+## `Times` equality
+
+`Times` implements `IEquatable<Times>` and overloads `==` and `!=`. Two `Times` values are equal when their lower and upper inclusive bounds are the same after expansion.
+
+```csharp
+Assert.Equal(Times.Once(), Times.Exactly(1));   // true — both are [1,1]
+Assert.Equal(Times.Never(), Times.Exactly(0));  // true — both are [0,0]
+```

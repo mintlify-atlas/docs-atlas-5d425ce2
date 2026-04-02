@@ -1,0 +1,184 @@
+---
+title: "Capture"
+description: "Capture argument values passed to mock members so you can assert on them later."
+keywords: ["Capture", "CaptureMatch", "argument capture", "In", "With", "parameter capture"]
+---
+
+The `Capture` class lets you record the actual argument values that are passed to a mock member during the test. Instead of asserting that a specific value was passed at the moment of setup, you capture the value and assert on it after the system under test has run.
+
+This is useful when the argument is constructed internally by the code under test and you cannot predict (or do not want to hard-code) its exact value in advance.
+
+## `Capture.In<T>(collection)`
+
+Captures every argument that matches into the given collection. The collection receives a new item for each matching invocation.
+
+```csharp
+public static T In<T>(ICollection<T> collection)
+```
+
+**Arrange:**
+
+```csharp
+var captured = new List<string>();
+mock.Setup(x => x.Send(Capture.In(captured)));
+```
+
+**Act:**
+
+```csharp
+// System under test calls mock.Object.Send("Hello!")
+sut.Execute();
+```
+
+**Assert:**
+
+```csharp
+Assert.Single(captured);
+Assert.Equal("Hello!", captured[0]);
+```
+
+## `Capture.In<T>(collection, predicate)`
+
+Like `Capture.In<T>(collection)` but only captures arguments that satisfy the predicate. Arguments that do not satisfy the predicate still match the setup (the method is still called) but the value is not added to the collection.
+
+```csharp
+public static T In<T>(IList<T> collection, Expression<Func<T, bool>> predicate)
+```
+
+**Arrange:**
+
+```csharp
+var warnings = new List<string>();
+mock.Setup(x => x.Log(Capture.In(warnings, msg => msg.StartsWith("WARN:"))));
+```
+
+**Assert:**
+
+```csharp
+// Only messages beginning with "WARN:" are in the list
+Assert.All(warnings, w => Assert.StartsWith("WARN:", w));
+```
+
+## `Capture.With<T>(captureMatch)`
+
+The lowest-level capture API. Accepts a `CaptureMatch<T>` instance that you construct directly, giving you full control over the callback and predicate.
+
+```csharp
+public static T With<T>(CaptureMatch<T> match)
+```
+
+**Arrange:**
+
+```csharp
+string capturedValue = string.Empty;
+var match = new CaptureMatch<string>(x => capturedValue = x);
+mock.Setup(x => x.DoSomething(Capture.With(match)));
+```
+
+**Assert:**
+
+```csharp
+Assert.Equal("Hello!", capturedValue);
+```
+
+## `CaptureMatch<T>`
+
+`CaptureMatch<T>` is a custom matcher that executes a callback when an argument is captured. It extends `Match<T>`, so Moq treats it as an argument matcher inside a setup expression.
+
+### Constructor: action only
+
+```csharp
+public CaptureMatch(Action<T> captureCallback)
+```
+
+The callback runs for every invocation, regardless of the argument value.
+
+```csharp
+var captured = new List<Order>();
+var match = new CaptureMatch<Order>(order => captured.Add(order));
+mock.Setup(x => x.Submit(Capture.With(match)));
+```
+
+### Constructor: action + predicate
+
+```csharp
+public CaptureMatch(Action<T> captureCallback, Expression<Func<T, bool>> predicate)
+```
+
+The callback only runs for arguments that satisfy the predicate. Arguments that do not satisfy the predicate do not match the setup at all — behave as if this setup was not configured for that value.
+
+```csharp
+var highValueOrders = new List<Order>();
+var match = new CaptureMatch<Order>(
+    order => highValueOrders.Add(order),
+    order => order.Total > 1000m);
+
+mock.Setup(x => x.Submit(Capture.With(match)));
+```
+
+## Full example
+
+```csharp
+public interface INotificationService
+{
+    void Notify(string recipient, string message);
+}
+
+[Fact]
+public void PlaceOrder_NotifiesCustomerWithOrderSummary()
+{
+    var mock = new Mock<INotificationService>();
+
+    var recipients = new List<string>();
+    var messages = new List<string>();
+
+    mock.Setup(n => n.Notify(
+        Capture.In(recipients),
+        Capture.In(messages)));
+
+    var sut = new OrderService(mock.Object);
+    sut.PlaceOrder(customerId: "C-42", sku: "TALISKER", quantity: 2);
+
+    Assert.Single(recipients);
+    Assert.Equal("C-42", recipients[0]);
+
+    Assert.Single(messages);
+    Assert.Contains("TALISKER", messages[0]);
+    Assert.Contains("2", messages[0]);
+}
+```
+
+<Note>
+  You can use multiple `Capture.In` calls in a single `Setup` expression — one per argument — as shown in the example above. Each argument is captured independently into its own collection.
+</Note>
+
+## Filtering captures with a predicate
+
+```csharp
+[Fact]
+public void ProcessEvents_CapturesOnlyErrorEvents()
+{
+    var mock = new Mock<IEventLogger>();
+
+    var errors = new List<string>();
+
+    mock.Setup(l => l.Log(
+        Capture.In(errors, msg => msg.StartsWith("ERROR:"))));
+
+    var pipeline = new EventPipeline(mock.Object);
+    pipeline.Run(new[]
+    {
+        "INFO: started",
+        "ERROR: disk full",
+        "INFO: retrying",
+        "ERROR: retry failed",
+    });
+
+    Assert.Equal(2, errors.Count);
+    Assert.All(errors, e => Assert.StartsWith("ERROR:", e));
+}
+```
+
+<Tip>
+  Argument capture is an alternative to `It.Is<T>(predicate)` when you want to inspect the full value after the fact rather than encoding all assertions inside the setup predicate. It keeps the setup simple and moves assertions to the Act/Assert phase where they belong.
+</Tip>

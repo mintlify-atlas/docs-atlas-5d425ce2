@@ -1,0 +1,117 @@
+---
+title: "MockBehavior"
+description: "Control how a mock responds to calls that have no matching setup."
+keywords: ["MockBehavior", "Strict", "Loose", "Default", "mock behavior"]
+---
+
+`MockBehavior` is an enum that determines what happens when a mock receives an invocation that does not match any configured setup. Pass a value to the `Mock<T>` constructor to set the behavior.
+
+```csharp
+var mock = new Mock<IService>(MockBehavior.Strict);
+```
+
+## Values
+
+### `MockBehavior.Loose` (default)
+
+The mock never throws for unmatched calls. Instead it returns default values:
+
+- `null` for reference types
+- `0` for numeric value types
+- Empty arrays and enumerables for collection types
+- `default(T)` for any other value type
+
+This is the most permissive behavior and the one used when you don't pass a `MockBehavior` argument.
+
+```csharp
+var mock = new Mock<ICalculator>(); // Loose is the default
+// or explicitly:
+var mock = new Mock<ICalculator>(MockBehavior.Loose);
+
+// No setup for Add — returns 0 instead of throwing
+int result = mock.Object.Add(2, 3); // result == 0
+```
+
+### `MockBehavior.Strict`
+
+Every invocation on the mock must have a matching setup. Any call that does not match a setup throws a `MockException` immediately, making it easy to detect unexpected interactions.
+
+```csharp
+var mock = new Mock<ICalculator>(MockBehavior.Strict);
+
+mock.Setup(c => c.Add(2, 3)).Returns(5);
+
+int result = mock.Object.Add(2, 3); // OK — matches setup, returns 5
+
+// This throws MockException — no setup for Add(10, 20)
+mock.Object.Add(10, 20);
+```
+
+<Note>
+  When a strict mock throws due to a missing setup, the `MockException` message includes the full invocation signature and indicates the mock is operating in `Strict` mode, making the cause immediately clear.
+</Note>
+
+### `MockBehavior.Default`
+
+An alias for `MockBehavior.Loose`. The two values are equal (`Default == Loose`). Use `Default` when you want to be explicit that you are accepting whatever Moq's default happens to be.
+
+```csharp
+var mock = new Mock<IService>(MockBehavior.Default); // same as Loose
+```
+
+## Choosing a behavior
+
+| Scenario | Recommended behavior |
+|---|---|
+| You want safety nets and want every unexpected call to fail fast | `Strict` |
+| You only care about a few specific interactions and want the rest to be silent | `Loose` |
+| You are writing a quick integration-style test and don't want to set up every member | `Loose` |
+| You are working with a `MockRepository` and want consistent behavior across all mocks | Set it once on the repository |
+
+<Tip>
+  Prefer `Strict` in tests where correctness matters and you want the test to break loudly if the production code starts calling unexpected methods. Prefer `Loose` when the mock is a stub whose only job is to return data.
+</Tip>
+
+## Using `MockBehavior.Strict` — full example
+
+```csharp
+public interface IOrderService
+{
+    bool ReserveStock(string sku, int quantity);
+    void ConfirmOrder(int orderId);
+}
+
+[Fact]
+public void FillOrder_ReservesStockAndConfirms()
+{
+    var mock = new Mock<IOrderService>(MockBehavior.Strict);
+
+    mock.Setup(s => s.ReserveStock("TALISKER", 50)).Returns(true);
+    mock.Setup(s => s.ConfirmOrder(42));
+
+    var sut = new OrderProcessor(mock.Object);
+    sut.Fill("TALISKER", 50, orderId: 42);
+
+    mock.VerifyAll();
+}
+```
+
+If `OrderProcessor` calls any method not listed in the setups — for example `s.CancelOrder(42)` — Moq throws a `MockException` before the test even reaches the `VerifyAll()` call.
+
+## Using `MockBehavior.Loose` — full example
+
+```csharp
+[Fact]
+public void GetPrice_ReturnsPriceFromRepository()
+{
+    var mock = new Mock<IProductRepository>(); // Loose
+
+    mock.Setup(r => r.GetPrice("SKU-001")).Returns(9.99m);
+
+    var sut = new PricingService(mock.Object);
+    decimal price = sut.GetPrice("SKU-001");
+
+    Assert.Equal(9.99m, price);
+    // Any other IProductRepository calls the SUT made are silently ignored
+}
+```

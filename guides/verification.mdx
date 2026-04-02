@@ -1,0 +1,284 @@
+---
+title: "Verification"
+description: "Assert that methods were called the expected number of times using Verify, VerifyAll, and VerifyNoOtherCalls."
+---
+
+After exercising the code under test, use verification methods to assert that the mock received the calls you expected. Moq records every invocation on a mock and lets you assert call counts, specific arguments, and the absence of unexpected calls.
+
+## `mock.Verify()` — verify a specific call
+
+`Verify` asserts that at least one invocation matching the expression occurred. If no matching invocation is found, it throws `MockException`.
+
+<Tabs>
+  <Tab title="Void method">
+    ```csharp
+    mock.Verify(x => x.Remove("TALISKER", 50));
+    ```
+  </Tab>
+  <Tab title="Value-returning method">
+    ```csharp
+    mock.Verify(x => x.HasInventory("TALISKER", 50));
+    ```
+  </Tab>
+  <Tab title="Property getter">
+    ```csharp
+    mock.VerifyGet(x => x.IsClosed);
+    ```
+  </Tab>
+  <Tab title="Property setter">
+    ```csharp
+    mock.VerifySet(x => x.IsClosed = true);
+    ```
+  </Tab>
+</Tabs>
+
+The default when no `Times` argument is provided is `Times.AtLeastOnce()`.
+
+## `Times` — specifying expected call counts
+
+Pass a `Times` value as the second argument to assert a specific call count.
+
+```csharp
+public static Times Once()
+public static Times AtLeastOnce()
+public static Times AtMost(int callCount)
+public static Times AtMostOnce()
+public static Times AtLeast(int callCount)
+public static Times Exactly(int callCount)
+public static Times Between(int callCountFrom, int callCountTo, Range rangeKind)
+public static Times Never()
+```
+
+<CodeGroup>
+
+```csharp Once
+// Must have been called exactly once
+mock.Verify(x => x.Remove("TALISKER", 50), Times.Once());
+```
+
+```csharp Never
+// Must NOT have been called at all
+mock.Verify(x => x.Remove("TALISKER", 50), Times.Never());
+```
+
+```csharp AtLeastOnce
+// Must have been called at least once (same as default)
+mock.Verify(x => x.Remove(It.IsAny<string>(), It.IsAny<int>()), Times.AtLeastOnce());
+```
+
+```csharp AtLeast
+// Must have been called at least 3 times
+mock.Verify(x => x.Log(It.IsAny<string>()), Times.AtLeast(3));
+```
+
+```csharp AtMost
+// Must have been called at most twice
+mock.Verify(x => x.Log(It.IsAny<string>()), Times.AtMost(2));
+```
+
+```csharp AtMostOnce
+// Must have been called zero or one times
+mock.Verify(x => x.Flush(), Times.AtMostOnce());
+```
+
+```csharp Exactly
+// Must have been called exactly 4 times
+mock.Verify(x => x.Poll(), Times.Exactly(4));
+```
+
+```csharp Between
+// Must have been called between 2 and 5 times (inclusive)
+mock.Verify(x => x.Retry(), Times.Between(2, 5, Range.Inclusive));
+
+// Between exclusive: strictly more than 1 and strictly less than 5
+mock.Verify(x => x.Retry(), Times.Between(1, 5, Range.Exclusive));
+```
+
+</CodeGroup>
+
+<Note>
+  `Times.Between(from, to, Range.Exclusive)` requires that `to - from >= 2` — there must be at least one integer strictly between the two bounds.
+</Note>
+
+## Failure messages
+
+Add a `failMessage` string to provide context when a verification fails. The message is included in the `MockException` output.
+
+```csharp
+mock.Verify(
+    x => x.HasInventory("TALISKER", 50),
+    Times.Once(),
+    "The order fill logic should check inventory exactly once");
+```
+
+## `.Verifiable()` — mark setups for deferred verification
+
+When you call `.Verifiable()` on a setup, you flag it for later verification. Calling `mock.Verify()` (the zero-argument overload) then verifies only those flagged setups.
+
+<Steps>
+  <Step title="Mark setups as verifiable">
+    ```csharp
+    var mock = new Mock<IWarehouse>();
+
+    mock.Setup(x => x.HasInventory("TALISKER", 50))
+        .Returns(true)
+        .Verifiable();
+
+    mock.Setup(x => x.Remove("TALISKER", 50))
+        .Verifiable();
+    ```
+  </Step>
+  <Step title="Exercise the code under test">
+    ```csharp
+    order.Fill(mock.Object);
+    ```
+  </Step>
+  <Step title="Verify all verifiable setups were invoked">
+    ```csharp
+    // Throws if any setup marked .Verifiable() was never matched
+    mock.Verify();
+    ```
+  </Step>
+</Steps>
+
+You can also pass a message to `Verifiable()`:
+
+```csharp
+mock.Setup(x => x.Remove("TALISKER", 50))
+    .Verifiable("Remove must be called after a successful fill");
+```
+
+## `mock.VerifyAll()` — verify every setup
+
+`VerifyAll()` verifies that every setup on the mock was matched at least once — regardless of whether it was marked `.Verifiable()`.
+
+```csharp
+var mock = new Mock<IWarehouse>();
+
+// Neither setup is marked .Verifiable()
+mock.Setup(x => x.HasInventory("TALISKER", 50)).Returns(true);
+mock.Setup(x => x.Remove("TALISKER", 50));
+
+order.Fill(mock.Object);
+
+// Throws if either setup was never matched
+mock.VerifyAll();
+```
+
+<Warning>
+  `VerifyAll()` verifies every setup, including setups you added for controlling return values without intending to assert them. This can make tests brittle. Prefer explicit `Verify()` calls or `.Verifiable()` when you want precise control over what is asserted.
+</Warning>
+
+## `mock.VerifyNoOtherCalls()` — verify no unexpected calls
+
+`VerifyNoOtherCalls()` asserts that every invocation on the mock has already been verified (either via `Verify()`, `VerifyGet()`, `VerifySet()`, or by matching a `.Verifiable()` setup).
+
+```csharp
+var mock = new Mock<IWarehouse>(MockBehavior.Loose);
+
+mock.Setup(x => x.HasInventory("TALISKER", 50)).Returns(true);
+
+order.Fill(mock.Object);
+
+// Verify the expected call
+mock.Verify(x => x.HasInventory("TALISKER", 50), Times.Once());
+
+// Assert that no other calls were made
+mock.VerifyNoOtherCalls(); // throws if Remove() or any other method was called
+```
+
+Use `VerifyNoOtherCalls()` to catch accidental calls to methods you did not intend to exercise.
+
+## Difference between `Verify`, `VerifyAll`, and `VerifyNoOtherCalls`
+
+| Method | What it checks |
+|--------|---------------|
+| `mock.Verify(expr)` | A specific invocation occurred (default: at least once) |
+| `mock.Verify()` | All setups marked `.Verifiable()` were matched |
+| `mock.VerifyAll()` | Every setup on the mock was matched at least once |
+| `mock.VerifyNoOtherCalls()` | No invocations remain unverified |
+
+You can also verify multiple mocks at once with the static overloads:
+
+```csharp
+// Verify all verifiable setups on both mocks
+Mock.Verify(warehouseMock, loggerMock);
+
+// Verify all setups on both mocks
+Mock.VerifyAll(warehouseMock, loggerMock);
+```
+
+## `MockException` behavior
+
+All verification failures throw `MockException`. The exception message includes:
+
+- The expression that was verified
+- The `Times` constraint that was not satisfied
+- The actual invocation count
+- The full list of recorded invocations on the mock (for context)
+- The optional `failMessage` if one was provided
+
+```
+Expected invocation on the mock once, but was 0 times:
+x => x.Remove("TALISKER", 50)
+
+Configured invocations:
+  IWarehouse.HasInventory("TALISKER", 50) (1 time)
+```
+
+When `VerifyAll()` or `mock.Verify()` (with `.Verifiable()`) finds multiple unmet setups, it collects all failures and throws a single combined `MockException` containing all of them.
+
+## Complete example
+
+```csharp
+[Fact]
+public void Fill_SufficientStock_RemovesInventoryAndMarksOrderFilled()
+{
+    // Arrange
+    var warehouse = new Mock<IWarehouse>();
+    warehouse.Setup(w => w.HasInventory("TALISKER", 50))
+             .Returns(true)
+             .Verifiable("HasInventory must be checked before filling");
+    warehouse.Setup(w => w.Remove("TALISKER", 50))
+             .Verifiable("Remove must be called on a successful fill");
+
+    var order = new Order("TALISKER", 50);
+
+    // Act
+    order.Fill(warehouse.Object);
+
+    // Assert
+    Assert.True(order.IsFilled);
+
+    // Verify the two verifiable setups were both called
+    warehouse.Verify();
+
+    // Verify HasInventory was called exactly once
+    warehouse.Verify(w => w.HasInventory("TALISKER", 50), Times.Once());
+
+    // Verify Remove was called exactly once
+    warehouse.Verify(w => w.Remove("TALISKER", 50), Times.Once());
+
+    // Verify no other methods were called on the warehouse
+    warehouse.VerifyNoOtherCalls();
+}
+
+[Fact]
+public void Fill_InsufficientStock_DoesNotCallRemove()
+{
+    // Arrange
+    var warehouse = new Mock<IWarehouse>();
+    warehouse.Setup(w => w.HasInventory("TALISKER", 50)).Returns(false);
+
+    var order = new Order("TALISKER", 50);
+
+    // Act
+    order.Fill(warehouse.Object);
+
+    // Assert
+    Assert.False(order.IsFilled);
+
+    // Remove should never have been called
+    warehouse.Verify(w => w.Remove(It.IsAny<string>(), It.IsAny<int>()), Times.Never());
+}
+```

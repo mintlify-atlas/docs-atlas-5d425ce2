@@ -1,97 +1,72 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Moq — .NET Mocking Library"
+description: "The most popular and friendly mocking library for .NET. Type-safe mocks with lambda expressions, no Record/Replay required."
 ---
 
-## Setting up
+Moq (pronounced "Mock-you") is the most downloaded mocking library for .NET. Build unit tests faster with a clean API that uses C# lambda expressions — no magic strings, full IntelliSense, and compile-time safety.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Write your first mock in under 5 minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Add Moq to your test project via NuGet
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Core Concepts" icon="book-open" href="/guides/creating-mocks">
+    Understand mocks, setups, and verification
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Advanced Usage" icon="wand-magic-sparkles" href="/guides/callbacks">
+    Callbacks, events, async, and more
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Get started in seconds
 
-Everything you need to create world-class documentation.
+<Steps>
+  <Step title="Install Moq">
+    Add Moq to your test project from NuGet:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+    ```bash
+    dotnet add package Moq
+    ```
+  </Step>
+  <Step title="Create a mock">
+    Use `new Mock<T>()` to create a mock for any interface or abstract class:
 
-## Need inspiration?
+    ```csharp
+    var mock = new Mock<IEmailService>();
+    ```
+  </Step>
+  <Step title="Set up behavior">
+    Use `Setup()` with a lambda to configure what the mock returns:
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    ```csharp
+    mock.Setup(s => s.Send("welcome@example.com"))
+        .Returns(true);
+    ```
+  </Step>
+  <Step title="Verify interactions">
+    After exercising your code, verify that the mock was called as expected:
+
+    ```csharp
+    mock.Verify(s => s.Send("welcome@example.com"), Times.Once());
+    ```
+  </Step>
+</Steps>
+
+## Why developers choose Moq
+
+<CardGroup cols={2}>
+  <Card title="No Record/Replay" icon="circle-check">
+    Set up, use, and verify in the natural Arrange/Act/Assert order.
+  </Card>
+  <Card title="Full IntelliSense" icon="lightbulb">
+    Lambda-based API means your IDE helps you every step of the way.
+  </Card>
+  <Card title="Mock interfaces and classes" icon="layer-group">
+    Mock any interface, abstract class, or virtual member.
+  </Card>
+  <Card title="Strict or Loose" icon="sliders">
+    Choose Strict behavior to catch unexpected calls, or Loose for relaxed testing.
+  </Card>
+</CardGroup>

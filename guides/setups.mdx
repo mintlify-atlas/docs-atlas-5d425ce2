@@ -1,0 +1,293 @@
+---
+title: "Setups"
+description: "Configure mock behavior with Setup, SetupGet, SetupSet, SetupProperty, and SetupAllProperties."
+---
+
+A setup tells a mock how to behave when a specific method or property is accessed. You write setups using lambda expressions that point to the member you want to configure.
+
+<Note>
+  When more than one setup matches the same method invocation, the **last** matching setup wins. Setups are evaluated in reverse chronological order — most recent first.
+</Note>
+
+## Setting up void methods
+
+Use `mock.Setup(Expression<Action<T>>)` to configure a void method. Without any additional configuration, the method becomes a no-op when called.
+
+```csharp
+var mock = new Mock<IProcessor>();
+
+// Setting up a void method — becomes a no-op by default
+mock.Setup(x => x.Execute("ping"));
+```
+
+You can chain `.Callback()` to run code when the method is invoked, or `.Throws()` to make it throw.
+
+```csharp
+mock.Setup(x => x.Execute(It.IsAny<string>()))
+    .Throws(new InvalidOperationException("Not allowed"));
+```
+
+## Returning values
+
+Use `mock.Setup(Expression<Func<T, TResult>>)` for value-returning methods, then chain `.Returns()`.
+
+### Static return value
+
+```csharp
+mock.Setup(x => x.HasInventory("TALISKER", 50))
+    .Returns(true);
+```
+
+### Dynamic return with a function
+
+Use a `Func<TResult>` to evaluate the return value lazily — each time the method is called, the function runs.
+
+```csharp
+var values = new Dictionary<string, bool> { ["TALISKER"] = true };
+
+mock.Setup(x => x.HasInventory(It.IsAny<string>(), It.IsAny<int>()))
+    .Returns(() => values["TALISKER"]);
+```
+
+The lambda is executed at call time, not at setup time. This means changes to `values` between invocations are reflected in the return value.
+
+### Return value based on input arguments
+
+Pass a typed `Func<T, TResult>` to access the actual argument values passed to the method.
+
+```csharp
+var inventory = new Dictionary<string, int> { ["TALISKER"] = 100, ["OBAN"] = 20 };
+
+// Single argument
+mock.Setup(x => x.GetStock(It.IsAny<string>()))
+    .Returns((string product) => inventory.GetValueOrDefault(product, 0));
+
+// Multiple arguments — use overloads up to Func<T1, T2, ..., TResult>
+mock.Setup(x => x.HasInventory(It.IsAny<string>(), It.IsAny<int>()))
+    .Returns((string product, int quantity) => inventory.GetValueOrDefault(product, 0) >= quantity);
+```
+
+## Setting up property getters
+
+Use `mock.SetupGet()` to configure a property getter. This is equivalent to `mock.Setup(x => x.Property)`, but is more explicit.
+
+```csharp
+mock.SetupGet(x => x.IsClosed)
+    .Returns(true);
+
+// Equivalent
+mock.Setup(x => x.IsClosed)
+    .Returns(true);
+```
+
+## Setting up property setters
+
+Use `mock.SetupSet()` to configure a property setter. The lambda must be a void action that performs an assignment.
+
+```csharp
+// Match any value being set
+mock.SetupSet(x => x.IsClosed = It.IsAny<bool>());
+
+// Match a specific value
+mock.SetupSet(x => x.IsClosed = true);
+```
+
+To run code when the setter is called, chain `.Callback()`:
+
+```csharp
+bool captured = false;
+
+mock.SetupSet(x => x.IsClosed = It.IsAny<bool>())
+    .Callback<bool>(value => captured = value);
+```
+
+The typed overload `SetupSet<TProperty>(Action<T>)` allows you to use argument matchers from `It` in the assignment:
+
+```csharp
+// Typed overload — returns ISetupSetter<T, bool>
+mock.SetupSet<bool>(x => x.IsClosed = It.IsAny<bool>());
+```
+
+## Auto-stubbing a single property with `SetupProperty`
+
+`SetupProperty` gives a property full get/set behavior — the mock stores the assigned value and returns it on the next get. This is called "stubbing" a property.
+
+```csharp
+var mock = new Mock<IOrder>();
+
+// Stub the property — starts with default(int)
+mock.SetupProperty(o => o.Quantity);
+
+IOrder order = mock.Object;
+order.Quantity = 5;
+Assert.Equal(5, order.Quantity); // stored and returned
+```
+
+You can provide an initial value:
+
+```csharp
+mock.SetupProperty(o => o.Quantity, 10);
+
+Assert.Equal(10, mock.Object.Quantity); // initial value
+mock.Object.Quantity = 42;
+Assert.Equal(42, mock.Object.Quantity); // updated
+```
+
+`SetupProperty` returns `Mock<T>`, so it is chainable:
+
+```csharp
+mock.SetupProperty(o => o.Quantity, 10)
+    .SetupProperty(o => o.Status, "pending");
+```
+
+## Auto-stubbing all properties with `SetupAllProperties`
+
+`SetupAllProperties` applies property-stub behavior to every readable/writable property on the mock at once.
+
+```csharp
+var mock = new Mock<IOrder>();
+mock.SetupAllProperties();
+
+IOrder order = mock.Object;
+order.Quantity = 5;
+order.Status = "complete";
+
+Assert.Equal(5, order.Quantity);
+Assert.Equal("complete", order.Status);
+```
+
+The default value for each property is determined by `mock.DefaultValue` (defaults to `DefaultValue.Empty`, which produces `null`/`0`/`false`). Set `mock.DefaultValue = DefaultValue.Mock` to have reference-type properties return mocked objects automatically.
+
+<Note>
+  `SetupAllProperties` does not replace individual `SetupGet` or `Setup` configurations already present on the mock. Per-property setups take precedence when they match.
+</Note>
+
+## Chaining setup verbs
+
+After `.Returns()`, you can continue chaining:
+
+| Verb | Description |
+|------|-------------|
+| `.Callback(Action)` | Run code when the setup is matched |
+| `.Throws(Exception)` | Throw the given exception |
+| `.Verifiable()` | Mark the setup for verification via `mock.Verify()` |
+
+```csharp
+mock.Setup(x => x.GetStock("TALISKER"))
+    .Returns(50)
+    .Callback(() => Console.WriteLine("GetStock called"))
+    .Verifiable();
+```
+
+## Overlapping setups — last setup wins
+
+When two setups match the same invocation, the most recently added setup is the one that executes.
+
+```csharp
+mock.Setup(x => x.GetStock(It.IsAny<string>())).Returns(0);
+mock.Setup(x => x.GetStock("TALISKER")).Returns(100);
+
+// "TALISKER" matches both — the second (more recent) setup wins
+int result = mock.Object.GetStock("TALISKER"); // 100
+```
+
+Use this deliberately to set a broad default first and then specialize it for specific inputs:
+
+```csharp
+// Default: all products return 0
+mock.Setup(x => x.GetStock(It.IsAny<string>())).Returns(0);
+
+// Override for one specific product
+mock.Setup(x => x.GetStock("OBAN")).Returns(20);
+```
+
+## Setting up event add/remove handlers
+
+Use `mock.SetupAdd()` and `mock.SetupRemove()` to configure behavior when event handlers are attached or detached on the mock.
+
+```csharp
+// Setup for when a handler is attached to the event
+mock.SetupAdd(x => x.StatusChanged += (s, e) => { });
+
+// Setup for when a handler is removed from the event
+mock.SetupRemove(x => x.StatusChanged -= (s, e) => { });
+```
+
+These are mainly used in combination with `.Callback()` or `.Raises()` when you need to react to subscribe/unsubscribe actions:
+
+```csharp
+bool subscribed = false;
+
+mock.SetupAdd(x => x.StatusChanged += It.IsAny<EventHandler>())
+    .Callback(() => subscribed = true);
+```
+
+## Conditional setups with `When`
+
+Use `mock.When(condition)` to create a setup that is only active when a runtime condition is true:
+
+```csharp
+var featureEnabled = false;
+
+mock.When(() => featureEnabled)
+    .Setup(x => x.GetFeatureValue())
+    .Returns("enabled");
+
+// Before enabling: no matching setup — returns default value (Loose) or throws (Strict)
+var result1 = mock.Object.GetFeatureValue(); // null (Loose)
+
+featureEnabled = true;
+
+// After enabling: the conditional setup matches
+var result2 = mock.Object.GetFeatureValue(); // "enabled"
+```
+
+The condition is evaluated on every invocation, not just at setup time.
+
+## SetupSequence — different values per call
+
+Use `SetupSequence` to return different values on successive calls to the same method.
+
+```csharp
+mock.SetupSequence(x => x.GetStock("TALISKER"))
+    .Returns(100)   // first call
+    .Returns(80)    // second call
+    .Returns(0)     // third call
+    .Throws(new OutOfStockException()); // fourth call
+```
+
+After all configured responses are consumed, the mock falls back to its default behavior.
+
+## Complete example
+
+```csharp
+public interface IWarehouse
+{
+    bool HasInventory(string product, int quantity);
+    void Remove(string product, int quantity);
+    int GetStock(string product);
+    bool IsClosed { get; set; }
+}
+
+var mock = new Mock<IWarehouse>();
+
+// Property getter
+mock.SetupGet(w => w.IsClosed).Returns(false);
+
+// Value-returning method with static return
+mock.Setup(w => w.HasInventory("TALISKER", 50)).Returns(true);
+
+// Value-returning method with argument-based return
+mock.Setup(w => w.GetStock(It.IsAny<string>()))
+    .Returns((string product) => product == "TALISKER" ? 100 : 0);
+
+// Void method that throws
+mock.Setup(w => w.Remove(It.IsAny<string>(), It.IsAny<int>()))
+    .Throws(new InvalidOperationException("warehouse locked"));
+
+// Property setter
+mock.SetupSet(w => w.IsClosed = It.IsAny<bool>());
+
+// Auto-stub all remaining properties
+mock.SetupAllProperties();
+```

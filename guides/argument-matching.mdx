@@ -1,0 +1,290 @@
+---
+title: "Argument matching"
+description: "Use exact values and the It class to control which invocations a setup or verification applies to."
+---
+
+When you write a setup or verification, Moq compares the arguments of each incoming invocation against the argument expressions in your lambda. You can match arguments by exact value, or use the `It` class to express conditions — ranges, predicates, collections, regex patterns, and more.
+
+## Exact value matching
+
+The simplest form: pass the value directly. Only invocations where the argument equals that value will match.
+
+```csharp
+// Only matches HasInventory("TALISKER", 50) — exact strings and ints
+mock.Setup(x => x.HasInventory("TALISKER", 50)).Returns(true);
+
+// Verification also matches by exact value
+mock.Verify(x => x.HasInventory("TALISKER", 50), Times.Once());
+```
+
+Equality is determined using the default comparer for the type. For reference types that do not override `Equals`, this means reference equality.
+
+## `It.IsAny<T>()` — match any value of type T
+
+```csharp
+public static TValue IsAny<TValue>()
+```
+
+Matches any argument that is assignment-compatible with `TValue`, including `null` for reference types.
+
+```csharp
+// Match any string and any int
+mock.Setup(x => x.HasInventory(It.IsAny<string>(), It.IsAny<int>()))
+    .Returns(false);
+
+// Match any exception type
+mock.Setup(x => x.Handle(It.IsAny<Exception>()))
+    .Returns(true);
+```
+
+<Tip>
+  Use `It.IsAny<T>()` when the specific argument value does not affect the outcome you are testing.
+</Tip>
+
+## `It.IsNotNull<T>()` — match any non-null value
+
+```csharp
+public static TValue IsNotNull<TValue>()
+```
+
+Matches any argument of type `TValue` that is not `null`. Use this when you want to ensure the production code does not pass `null`, but do not care about the specific value.
+
+```csharp
+mock.Setup(x => x.Send(It.IsNotNull<string>()))
+    .Returns(true);
+
+// Matches: mock.Object.Send("hello")
+// Does NOT match: mock.Object.Send(null)
+```
+
+## `It.Is<T>(predicate)` — match based on a custom predicate
+
+```csharp
+public static TValue Is<TValue>(Expression<Func<TValue, bool>> match)
+```
+
+Evaluates a predicate against the actual argument. Use this when the matching condition cannot be expressed by the simpler matchers.
+
+```csharp
+// Match only even numbers
+mock.Setup(x => x.Do(It.Is<int>(i => i % 2 == 0)))
+    .Returns(1);
+
+// Match strings with a specific prefix
+mock.Setup(x => x.Log(It.Is<string>(s => s.StartsWith("ERROR:"))))
+    .Callback<string>(msg => Console.WriteLine(msg));
+
+// Match objects by property value
+mock.Setup(x => x.Process(It.Is<Order>(o => o.Quantity > 0 && o.Status == "pending")))
+    .Returns(true);
+
+// Throw for negative ids
+mock.Setup(x => x.GetUser(It.Is<int>(i => i < 0)))
+    .Throws(new ArgumentException("id must be non-negative"));
+```
+
+There is also a two-argument overload for use with type matchers:
+
+```csharp
+public static TValue Is<TValue>(Expression<Func<object, Type, bool>> match)
+```
+
+This overload receives both the argument value and its actual runtime type, which is useful when `TValue` is a type matcher like `It.IsAnyType`.
+
+## `It.IsIn<T>()` — match if value is in a collection
+
+Two overloads accept either an `IEnumerable<T>` or a `params T[]`.
+
+```csharp
+public static TValue IsIn<TValue>(IEnumerable<TValue> items)
+public static TValue IsIn<TValue>(params TValue[] items)
+```
+
+```csharp
+// Match if the product is in the list
+var validProducts = new List<string> { "TALISKER", "OBAN", "LAGAVULIN" };
+
+mock.Setup(x => x.HasInventory(It.IsIn(validProducts), It.IsAny<int>()))
+    .Returns(true);
+
+// Inline with params
+mock.Setup(x => x.HasInventory(It.IsIn("TALISKER", "OBAN"), It.IsAny<int>()))
+    .Returns(true);
+```
+
+A comparer overload is also available:
+
+```csharp
+public static TValue IsIn<TValue>(IEnumerable<TValue> items, IEqualityComparer<TValue> comparer)
+```
+
+## `It.IsNotIn<T>()` — match if value is NOT in a collection
+
+```csharp
+public static TValue IsNotIn<TValue>(IEnumerable<TValue> items)
+public static TValue IsNotIn<TValue>(params TValue[] items)
+```
+
+```csharp
+// Match any product that is NOT discontinued
+var discontinued = new List<string> { "KNOCKANDO", "BLADNOCH" };
+
+mock.Setup(x => x.GetStock(It.IsNotIn(discontinued)))
+    .Returns(50);
+
+// Inline with params
+mock.Setup(x => x.GetStock(It.IsNotIn("KNOCKANDO", "BLADNOCH")))
+    .Returns(50);
+```
+
+## `It.IsInRange<T>()` — match within a numeric range
+
+```csharp
+public static TValue IsInRange<TValue>(TValue from, TValue to, Range rangeKind)
+    where TValue : IComparable
+```
+
+`Range.Inclusive` includes the boundary values; `Range.Exclusive` excludes them.
+
+```csharp
+// Match quantities from 1 to 100 inclusive
+mock.Setup(x => x.HasInventory(It.IsAny<string>(), It.IsInRange(1, 100, Range.Inclusive)))
+    .Returns(true);
+
+// Match only values strictly between 0 and 100 (not 0 or 100)
+mock.Setup(x => x.HasInventory(It.IsAny<string>(), It.IsInRange(0, 100, Range.Exclusive)))
+    .Returns(false);
+```
+
+## `It.IsRegex()` — match a string against a regular expression
+
+```csharp
+public static string IsRegex(string regex)
+public static string IsRegex(string regex, RegexOptions options)
+```
+
+Matches `string` arguments that satisfy the given regular expression. Only works with `string` parameters.
+
+```csharp
+// Match any lower-case word
+mock.Setup(x => x.Check(It.IsRegex("[a-z]+")))
+    .Returns(1);
+
+// Case-insensitive match
+mock.Setup(x => x.Check(It.IsRegex("[a-z]+", RegexOptions.IgnoreCase)))
+    .Returns(1);
+
+// Match log messages that start with a timestamp pattern
+mock.Setup(x => x.Log(It.IsRegex(@"^\d{4}-\d{2}-\d{2}")))
+    .Callback<string>(msg => Console.WriteLine(msg));
+```
+
+<Note>
+  The `Regex` is compiled once when the setup is created and reused on every invocation, so there is no per-call compilation cost.
+</Note>
+
+## `It.IsAnyType` — match any generic type argument
+
+`It.IsAnyType` is a **type matcher** used as the type argument in generic methods. It matches any type argument — it is not used as a value argument.
+
+```csharp
+[TypeMatcher]
+public sealed class IsAnyType : ITypeMatcher
+```
+
+```csharp
+public interface IFactory
+{
+    T Create<T>() where T : new();
+}
+
+var factory = new Mock<IFactory>();
+
+// Match Create<T>() for any T
+factory.Setup(m => m.Create<It.IsAnyType>())
+       .Returns(new InvocationFunc(invocation =>
+       {
+           var typeArg = invocation.Method.GetGenericArguments()[0];
+           return Activator.CreateInstance(typeArg);
+       }));
+
+var something = factory.Object.Create<Something>(); // returns new Something()
+```
+
+<Tip>
+  If the generic type parameter is constrained to `struct`, use `It.IsValueType` instead of `It.IsAnyType`. For specific subtype constraints, define a custom type matcher by implementing `ITypeMatcher` and applying `[TypeMatcher]`.
+</Tip>
+
+## `It.Ref<T>.IsAny` — match ref parameters
+
+`It.Ref<T>.IsAny` is a static field (not a method) that matches any value for a `ref` or `out` parameter.
+
+```csharp
+public static class Ref<TValue>
+{
+    public static TValue IsAny;
+}
+```
+
+```csharp
+public interface IParser
+{
+    bool TryParse(string input, ref int result);
+}
+
+var mock = new Mock<IParser>();
+
+// Match any ref int argument
+mock.Setup(x => x.TryParse(It.IsAny<string>(), ref It.Ref<int>.IsAny))
+    .Returns(true);
+```
+
+## `It.Is<T>(value, comparer)` — match using a custom equality comparer
+
+```csharp
+public static TValue Is<TValue>(TValue value, IEqualityComparer<TValue> comparer)
+```
+
+Use when the default equality comparison for the type is not suitable.
+
+```csharp
+var caseInsensitive = StringComparer.OrdinalIgnoreCase;
+
+mock.Setup(x => x.HasInventory(It.Is("talisker", caseInsensitive), It.IsAny<int>()))
+    .Returns(true);
+
+// Matches "TALISKER", "Talisker", "talisker", etc.
+```
+
+## Mixing matchers
+
+You can combine matchers freely within a single setup. Every argument position can use a different matcher independently.
+
+```csharp
+mock.Setup(x => x.HasInventory(
+    It.Is<string>(s => s.Length > 3),     // product name longer than 3 characters
+    It.IsInRange(1, 500, Range.Inclusive)  // quantity between 1 and 500
+)).Returns(true);
+```
+
+<Warning>
+  When you mix `It.*` matchers with literal values in the same setup call, Moq may not match the invocation as expected. If any argument uses an `It.*` matcher, it is safest to use matchers for all arguments. Wrap literals with `It.Is<T>(v => v == literal)` or `It.Is<T>(literal, EqualityComparer<T>.Default)` when needed.
+</Warning>
+
+## Summary
+
+| Matcher | Description |
+|---------|-------------|
+| `"value"` / `42` | Exact value match using default equality |
+| `It.IsAny<T>()` | Any value including null |
+| `It.IsNotNull<T>()` | Any non-null value |
+| `It.Is<T>(x => predicate)` | Custom predicate |
+| `It.Is<T>(value, comparer)` | Equality with custom comparer |
+| `It.IsIn<T>(collection)` | Value present in collection |
+| `It.IsIn<T>(v1, v2, ...)` | Value present in params list |
+| `It.IsNotIn<T>(collection)` | Value absent from collection |
+| `It.IsInRange<T>(from, to, Range)` | Value within a range |
+| `It.IsRegex(pattern)` | String matching a regex |
+| `It.IsRegex(pattern, options)` | String matching a regex with options |
+| `It.IsAnyType` | Any generic type argument |
+| `It.Ref<T>.IsAny` | Any ref/out parameter |

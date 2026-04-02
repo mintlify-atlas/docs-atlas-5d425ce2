@@ -1,0 +1,114 @@
+---
+title: "Raising events"
+description: "Simulate event notifications on mocks to test event-driven code without real dependencies."
+---
+
+Moq lets you raise events on a mock so that event subscribers in your code under test are triggered during a test. You can raise events imperatively or tie them to a setup so they fire automatically when a method is called.
+
+## Raising an event imperatively
+
+Call `mock.Raise()` directly to fire an event at any point in your test:
+
+```csharp
+var mock = new Mock<IButton>();
+var clicked = false;
+
+var button = mock.Object;
+button.Clicked += (s, e) => clicked = true;
+
+mock.Raise(m => m.Clicked += null, EventArgs.Empty);
+
+Assert.True(clicked);
+```
+
+The first argument is an expression that identifies the event using the `+=` attach pattern. Pass `null` on the right-hand side — Moq uses the expression only for discovery, not to actually attach a handler.
+
+## Raising events with custom EventArgs
+
+Pass any `EventArgs` subclass to include event data:
+
+```csharp
+var mock = new Mock<IFileWatcher>();
+FileChangedEventArgs? received = null;
+
+mock.Object.FileChanged += (s, e) => received = e;
+
+mock.Raise(
+    m => m.FileChanged += null,
+    new FileChangedEventArgs("/etc/hosts", ChangeType.Modified));
+
+Assert.Equal("/etc/hosts", received?.Path);
+```
+
+## Raising events from a setup
+
+Chain `.Raises()` onto a setup to fire an event whenever the setup is matched. This lets you simulate the dependency producing a notification in response to a method call:
+
+```csharp
+var mock = new Mock<IContainer>();
+var addedItems = new List<string>();
+
+mock.Object.ItemAdded += (s, e) => addedItems.Add(e.Item);
+
+mock.Setup(c => c.Add(It.IsAny<string>(), It.IsAny<object>()))
+    .Raises(c => c.ItemAdded += null, new ItemAddedEventArgs("widget"));
+
+mock.Object.Add("widget", new object());
+
+Assert.Contains("widget", addedItems);
+```
+
+### Computing EventArgs from invocation arguments
+
+The generated overloads of `Raises` accept a `Func<T1, EventArgs>` (and up to 16 arguments) so you can build event arguments from the actual call arguments:
+
+```csharp
+mock.Setup(c => c.Add(It.IsAny<string>(), It.IsAny<object>()))
+    .Raises(
+        c => c.ItemAdded += null,
+        (string key, object value) => new ItemAddedEventArgs(key));
+```
+
+## Raising non-EventHandler events
+
+For custom delegate events that are not `EventHandler`-compatible, pass the arguments as a `params object[]`:
+
+```csharp
+// Custom delegate: delegate void DataReceivedHandler(byte[] data, int length);
+mock.Setup(x => x.Connect())
+    .Raises(
+        x => x.DataReceived += null,
+        new byte[] { 0x01, 0x02 },
+        2);
+```
+
+## Example: testing an event subscriber
+
+The following test verifies that a `NotificationService` correctly handles a `StatusChanged` event raised by a dependency:
+
+```csharp
+[Fact]
+public void NotificationService_SendsAlert_WhenStatusChangesTo_Critical()
+{
+    // Arrange
+    var monitorMock = new Mock<ISystemMonitor>();
+    var alertMock   = new Mock<IAlertService>();
+    var sut = new NotificationService(monitorMock.Object, alertMock.Object);
+
+    // Act — simulate the monitor raising a critical status event
+    monitorMock.Raise(
+        m => m.StatusChanged += null,
+        new StatusChangedEventArgs(SystemStatus.Critical));
+
+    // Assert
+    alertMock.Verify(a => a.Send("CRITICAL: system status changed"), Times.Once());
+}
+```
+
+<Note>
+Events are raised synchronously on the calling thread. If your subscriber dispatches work to another thread, coordinate accordingly in your test.
+</Note>
+
+<Tip>
+You can call `mock.Raise()` multiple times in a single test to simulate a sequence of events.
+</Tip>

@@ -1,0 +1,296 @@
+---
+title: "FAQ"
+description: "Answers to common questions about using Moq."
+keywords: ["FAQ", "troubleshooting", "common questions", "Moq help"]
+---
+
+<AccordionGroup>
+
+  <Accordion title="Can I mock a class (not just an interface)?">
+    Yes — with restrictions. Moq can mock a concrete class as long as the member you want to set up or verify is `virtual` or `abstract`. Moq generates a subclass at runtime using Castle DynamicProxy, so it can only override members that the language allows subclasses to override.
+
+    ```csharp
+    public class PaymentGateway
+    {
+        public virtual bool Charge(decimal amount) => /* real implementation */;
+        public string ApiKey { get; set; } // not virtual — cannot be mocked
+    }
+
+    var mock = new Mock<PaymentGateway>();
+    mock.Setup(g => g.Charge(It.IsAny<decimal>())).Returns(true); // OK
+    ```
+
+    The following cannot be mocked:
+
+    - **Sealed classes** — Moq cannot subclass them.
+    - **Non-virtual methods** — the generated subclass cannot override them.
+    - **Static members** — they do not participate in polymorphism.
+    - **Private members** — not accessible to a subclass.
+
+    <Warning>
+      If you attempt to set up a non-virtual method on a class mock, Moq will either silently ignore the setup or throw, depending on the context. Always make members `virtual` (or extract an interface) before mocking them.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="What's the difference between mock.Verify() and mock.VerifyAll()?">
+    `Verify()` and `VerifyAll()` check different things:
+
+    | Method | What it checks |
+    |---|---|
+    | `mock.Verify(expr, times)` | A single specific call — did `expr` happen `times` times? |
+    | `mock.Verify()` | All setups that were explicitly marked `.Verifiable()` |
+    | `mock.VerifyAll()` | Every setup on the mock, regardless of `.Verifiable()` |
+
+    ```csharp
+    mock.Setup(s => s.Save(order)).Verifiable();   // checked by Verify()
+    mock.Setup(s => s.Audit(order));               // NOT checked by Verify(), IS checked by VerifyAll()
+
+    mock.Verify();    // only checks Save
+    mock.VerifyAll(); // checks both Save and Audit
+    ```
+
+    Use `VerifyAll()` when you want a catch-all: any setup that was configured but never called is a test failure. Use `Verify()` (with explicit marking) when some setups are incidental stubs and you only care about asserting specific interactions.
+  </Accordion>
+
+  <Accordion title="Why does my strict mock throw even though I set it up?">
+    The most common cause is an **argument mismatch**. The setup was configured for one set of arguments, but the code under test called the method with different arguments.
+
+    ```csharp
+    var mock = new Mock<IRepository>(MockBehavior.Strict);
+    mock.Setup(r => r.Find(42)); // setup for id = 42
+
+    // Code under test calls r.Find(99) — no matching setup → MockException
+    ```
+
+    Debugging steps:
+
+    1. Check that the argument values in the setup exactly match what the production code passes.
+    2. Use `It.IsAny<T>()` to temporarily match any argument and confirm the method is being called at all.
+    3. Read the `MockException` message — it includes the full invocation signature (method name and argument values) that Moq could not match.
+
+    ```csharp
+    // Broader matcher to diagnose the problem
+    mock.Setup(r => r.Find(It.IsAny<int>())).Returns(new Order());
+    ```
+
+    Another cause: the setup is on the **wrong overload**. Ensure the lambda in `Setup` resolves to the same overload the production code calls.
+  </Accordion>
+
+  <Accordion title="Can I set up the same method multiple times?">
+    Yes. When multiple setups match the same invocation, **the last matching setup wins** — but earlier setups remain active for invocations that the later ones do not match.
+
+    ```csharp
+    mock.Setup(s => s.GetPrice("SKU-001")).Returns(9.99m);
+    mock.Setup(s => s.GetPrice("SKU-001")).Returns(14.99m); // overrides previous for same args
+
+    mock.Object.GetPrice("SKU-001"); // returns 14.99m
+
+    // Earlier setup still active for different args
+    mock.Setup(s => s.GetPrice(It.IsAny<string>())).Returns(0m);
+    mock.Setup(s => s.GetPrice("SKU-001")).Returns(9.99m); // more specific — evaluated last
+
+    mock.Object.GetPrice("SKU-001");   // returns 9.99m (last matching setup)
+    mock.Object.GetPrice("SKU-002");   // returns 0m (the Any<string> setup still matches)
+    ```
+
+    <Note>
+      Setups are evaluated in **reverse registration order** — the most recently added setup is tried first. This lets you add specific overrides after general catch-all setups.
+    </Note>
+  </Accordion>
+
+  <Accordion title="How do I mock a property?">
+    Moq provides three ways to set up properties depending on what you need:
+
+    **`SetupGet` — stub a property getter:**
+
+    ```csharp
+    mock.SetupGet(s => s.IsConnected).Returns(true);
+    ```
+
+    **`SetupSet` — verify or intercept a property setter:**
+
+    ```csharp
+    mock.SetupSet(s => s.Timeout = 30);         // expect setter called with 30
+    mock.SetupSet(s => s.Timeout = It.IsAny<int>()); // expect setter called with any int
+    ```
+
+    **`SetupProperty` — enable get/set auto-stubbing (the property stores and returns values):**
+
+    ```csharp
+    mock.SetupProperty(s => s.Name);            // enables tracking; default is null
+    mock.SetupProperty(s => s.Timeout, 30);     // initial value is 30
+
+    mock.Object.Timeout = 60;
+    Assert.Equal(60, mock.Object.Timeout);      // returns the assigned value
+    ```
+
+    Use `SetupProperty` when the production code both writes and reads the same property and you want the mock to behave like a real backing field.
+
+    To enable auto-stubbing for **all** properties at once:
+
+    ```csharp
+    mock.SetupAllProperties();
+    ```
+  </Accordion>
+
+  <Accordion title="Can I use Moq with xUnit / NUnit / MSTest?">
+    Yes. Moq has no dependency on any specific test framework. You can use it with xUnit, NUnit, MSTest, or any other .NET test runner.
+
+    <CodeGroup>
+
+    ```csharp xUnit
+    public class OrderServiceTests
+    {
+        [Fact]
+        public void Fill_CallsWarehouse()
+        {
+            var warehouse = new Mock<IWarehouse>();
+            warehouse.Setup(w => w.HasInventory("TALISKER", 50)).Returns(true);
+
+            var order = new Order("TALISKER", 50);
+            order.Fill(warehouse.Object);
+
+            warehouse.Verify(w => w.HasInventory("TALISKER", 50), Times.Once());
+        }
+    }
+    ```
+
+    ```csharp NUnit
+    [TestFixture]
+    public class OrderServiceTests
+    {
+        [Test]
+        public void Fill_CallsWarehouse()
+        {
+            var warehouse = new Mock<IWarehouse>();
+            warehouse.Setup(w => w.HasInventory("TALISKER", 50)).Returns(true);
+
+            var order = new Order("TALISKER", 50);
+            order.Fill(warehouse.Object);
+
+            warehouse.Verify(w => w.HasInventory("TALISKER", 50), Times.Once());
+        }
+    }
+    ```
+
+    ```csharp MSTest
+    [TestClass]
+    public class OrderServiceTests
+    {
+        [TestMethod]
+        public void Fill_CallsWarehouse()
+        {
+            var warehouse = new Mock<IWarehouse>();
+            warehouse.Setup(w => w.HasInventory("TALISKER", 50)).Returns(true);
+
+            var order = new Order("TALISKER", 50);
+            order.Fill(warehouse.Object);
+
+            warehouse.Verify(w => w.HasInventory("TALISKER", 50), Times.Once());
+        }
+    }
+    ```
+
+    </CodeGroup>
+  </Accordion>
+
+  <Accordion title="How do I test that a method was NOT called?">
+    Use `Times.Never()` in a `Verify` call:
+
+    ```csharp
+    mock.Verify(s => s.Delete(It.IsAny<int>()), Times.Never());
+    ```
+
+    Alternatively, use `mock.VerifyNoOtherCalls()` to assert that **no** calls were made beyond the ones you have already verified:
+
+    ```csharp
+    mock.Verify(s => s.Save(order), Times.Once()); // verify the expected call
+    mock.VerifyNoOtherCalls();                     // assert nothing else was called
+    ```
+
+    `VerifyNoOtherCalls()` is strict about anything not already verified — it will throw if any invocation has not been accounted for by a prior `Verify` call.
+  </Accordion>
+
+  <Accordion title="Can I mock static methods?">
+    No. Moq uses inheritance-based interception (Castle DynamicProxy) and cannot intercept static members because they are resolved at compile time and are not polymorphic.
+
+    The recommended solution is to wrap the static call behind an interface or an instance method:
+
+    ```csharp
+    // Instead of calling File.ReadAllText directly:
+    public interface IFileSystem
+    {
+        string ReadAllText(string path);
+    }
+
+    public class PhysicalFileSystem : IFileSystem
+    {
+        public string ReadAllText(string path) => File.ReadAllText(path);
+    }
+
+    // Now you can mock IFileSystem in tests
+    var fs = new Mock<IFileSystem>();
+    fs.Setup(f => f.ReadAllText("config.json")).Returns("{}");
+    ```
+
+    If changing the production code is not an option, consider alternative tools that support static mocking (such as Microsoft Fakes or Pose), but these come with their own trade-offs.
+  </Accordion>
+
+  <Accordion title="How do I mock out parameters?">
+    Use a callback with an `out` parameter variable. Moq provides a special overload of `Setup` that lets you assign `out` arguments via a ref/out delegate.
+
+    ```csharp
+    public interface IParser
+    {
+        bool TryParse(string input, out int result);
+    }
+    ```
+
+    ```csharp
+    var mock = new Mock<IParser>();
+
+    // Declare the out variable
+    var parsedValue = 42;
+
+    mock.Setup(p => p.TryParse("123", out parsedValue))
+        .Returns(true);
+
+    bool success = mock.Object.TryParse("123", out int value);
+
+    Assert.True(success);
+    Assert.Equal(42, value);
+    ```
+
+    For `ref` parameters the approach is identical — declare the variable before the setup and Moq captures it by value at setup time.
+
+    <Note>
+      The `out` variable used in the setup expression is captured at setup time. If you need to return different values on successive calls, use the `Callback` API to update the value dynamically.
+    </Note>
+  </Accordion>
+
+  <Accordion title="What is LINQ to Mocks?">
+    LINQ to Mocks is an alternative syntax using `Mock.Of<T>()` that lets you create a mock with pre-configured behavior in a single expression, without calling `Setup` separately.
+
+    ```csharp
+    // Traditional style
+    var mock = new Mock<IWarehouse>();
+    mock.Setup(w => w.HasInventory("TALISKER", 50)).Returns(true);
+    mock.Setup(w => w.Location).Returns("Edinburgh");
+    IWarehouse warehouse = mock.Object;
+
+    // LINQ to Mocks style — same result in one line
+    IWarehouse warehouse = Mock.Of<IWarehouse>(w =>
+        w.HasInventory("TALISKER", 50) == true &&
+        w.Location == "Edinburgh");
+    ```
+
+    `Mock.Of<T>()` returns the mocked object directly (not the `Mock<T>` wrapper). If you need the wrapper later — for example to call `Verify` — retrieve it with `Mock.Get(warehouse)`:
+
+    ```csharp
+    Mock.Get(warehouse).Verify(w => w.HasInventory("TALISKER", 50), Times.Once());
+    ```
+
+    LINQ to Mocks is most useful for stubs where the only purpose is to return data and you do not need to verify interactions.
+  </Accordion>
+
+</AccordionGroup>
